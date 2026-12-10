@@ -12,11 +12,11 @@ struct Fake {
 impl AuthNetwork for Fake {
     async fn send(&self, request: Request<'_>) -> Result<Response, TransportError> {
         let method = request.method();
-        let gzip = request.is_gzip();
         let body = match request.body() {
-            Some(Body::Json(body)) => Some(body.clone()),
+            Some(Body::GzipJson(body)) => Some(body.clone()),
             _ => None,
         };
+        let gzip = body.is_some();
         self.calls.lock().unwrap().push((method, gzip, body));
         Ok(self.replies.lock().unwrap().pop_front().unwrap())
     }

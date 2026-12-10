@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::{exit::ExitFacts, lines::LineFramer, markers::ConsoleScanner};
-use axlauncher_spi::GameObserver;
+use axlauncher_spi::game::GameObserver;
 use std::io::{self, Read, Write};
 use std::sync::Arc;
 use std::sync::Mutex;
 
 pub(super) struct Tee {
     pub facts: Arc<Mutex<ExitFacts>>,
-    pub observer: Arc<dyn GameObserver>,
+    pub observer: Arc<GameObserver>,
     framer: LineFramer,
     scanner: ConsoleScanner,
     stream: axlauncher_spi::game::Stream,
@@ -18,7 +18,7 @@ pub(super) struct Tee {
 impl Tee {
     pub(super) fn new(
         facts: Arc<Mutex<ExitFacts>>,
-        observer: Arc<dyn GameObserver>,
+        observer: Arc<GameObserver>,
         stream: axlauncher_spi::game::Stream,
     ) -> Self {
         Self {
@@ -51,7 +51,7 @@ fn observe_line(
     line: &str,
     scanner: &mut ConsoleScanner,
     shared: &Mutex<ExitFacts>,
-    observer: &dyn GameObserver,
+    observer: &GameObserver,
     stream: axlauncher_spi::game::Stream,
 ) {
     let fact = scanner.observe(line);

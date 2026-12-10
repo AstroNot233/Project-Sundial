@@ -205,7 +205,7 @@ impl<N: AuthNetwork> Catalog<N> {
                 retry_after_seconds,
             });
         }
-        let mut request = Request::new(url.as_str(), USER_AGENT).with_api_key(&self.key);
+        let mut request = Request::keyed(url.as_str(), USER_AGENT, &self.key);
         if let Some(body) = body {
             request = request.with_body(body);
         }

@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::markers::ConsoleFact;
-use axlauncher_spi::LaunchCommand;
-use axlauncher_spi::{
+use crate::artifacts::ArtifactReader;
+use axlauncher_spi::game::{
     CrashKind, ExitStatusFacts, GameObserver, GameRun, GameSignal, GameTermination, StartupFailure,
 };
 use std::{path::Path, time::SystemTime};
@@ -95,7 +95,7 @@ impl ExitFacts {
         self.ready
     }
 
-    pub(super) fn observe(&mut self, fact: ConsoleFact, observer: &dyn GameObserver) {
+    pub(super) fn observe(&mut self, fact: ConsoleFact, observer: &GameObserver) {
         match fact {
             ConsoleFact::Report(path) => {
                 self.report = true;
@@ -109,10 +109,10 @@ impl ExitFacts {
         }
     }
 
-    pub(super) fn mark_ready(&mut self, observer: &dyn GameObserver) {
+    pub(super) fn mark_ready(&mut self, observer: &GameObserver) {
         if !self.ready {
             self.ready = true;
-            observer.signal(GameSignal::Ready);
+            observer(GameSignal::Ready);
         }
     }
 
@@ -123,23 +123,20 @@ impl ExitFacts {
     pub(super) fn finish(
         &mut self,
         status: ExitStatusFacts,
-        stopped: bool,
-        command: &LaunchCommand,
+        reader: Option<&ArtifactReader<'_>>,
         pid: u32,
         started: SystemTime,
         console_log: &Path,
     ) -> GameRun {
         self.status = status;
-        self.stop_requested |= stopped;
         let termination = classify(self);
         let artifacts = crate::artifacts::collect(
-            command,
+            reader,
             pid,
             started,
             termination,
             &mut self.console,
             self.crash_report.as_deref(),
-            console_log,
         );
         GameRun {
             termination,

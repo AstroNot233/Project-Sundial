@@ -3,12 +3,7 @@
 
 use std::future::Future;
 use std::path::PathBuf;
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
-
-use crate::{LaunchCommand, LaunchError};
+use std::sync::{Arc, atomic::AtomicBool};
 
 /// Supervises a prepared game until its classified exit.
 pub trait Launcher {
@@ -18,7 +13,7 @@ pub trait Launcher {
 pub struct GameLaunch<'a> {
     pub command: LaunchCommand,
     pub console_secret: Option<&'a str>,
-    pub observer: Arc<dyn GameObserver>,
+    pub observer: Arc<GameObserver>,
     pub stop: StopSignal,
 }
 
@@ -27,42 +22,25 @@ impl GameLaunch<'_> {
         Self {
             command,
             console_secret: None,
-            observer: Arc::new(Silent),
+            observer: Arc::new(|_| {}),
             stop: StopSignal::default(),
         }
     }
 }
 
-struct Silent;
-impl GameObserver for Silent {
-    fn spawned(&self, _pid: u32) {}
-    fn signal(&self, _signal: GameSignal) {}
-}
-
-pub trait GameObserver: Send + Sync {
-    fn spawned(&self, pid: u32);
-    fn signal(&self, signal: GameSignal);
-}
+/// Receives lifecycle notifications from the supervising process.
+pub type GameObserver = dyn Fn(GameSignal) + Send + Sync;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GameSignal {
+    Spawned(u32),
     Ready,
     WindowShown,
     SlowStart,
 }
 
 /// Shared stop intent survives the asynchronous launch handoff.
-#[derive(Debug, Clone, Default)]
-pub struct StopSignal(Arc<AtomicBool>);
-
-impl StopSignal {
-    pub fn request(&self) {
-        self.0.store(true, Ordering::Release);
-    }
-    pub fn is_requested(&self) -> bool {
-        self.0.load(Ordering::Acquire)
-    }
-}
+pub type StopSignal = Arc<AtomicBool>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GameTermination {
@@ -116,11 +94,53 @@ pub struct ConsoleRecord {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunArtifacts {
     pub console: Vec<ConsoleRecord>,
-    pub crash_report: Option<PathBuf>,
-    pub jvm_fatal_error: Option<PathBuf>,
-    pub latest_log: Option<PathBuf>,
-    pub debug_log: Option<PathBuf>,
-    pub console_log: PathBuf,
-    pub pid: u32,
+    pub crash_report: Option<String>,
+    pub jvm_fatal_error: Option<String>,
+    pub latest_log: Option<String>,
+    pub debug_log: Option<String>,
     pub started: std::time::SystemTime,
 }
+
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct LaunchCommand {
+    pub program: String,
+    pub args: Vec<String>,
+    /// The directory the game's working files are resolved against.
+    pub working_directory: PathBuf,
+    /// Variables added to, or removed from, the inherited environment. A `None`
+    /// value removes the name.
+    pub environment: Vec<(String, Option<String>)>,
+}
+
+impl std::fmt::Debug for LaunchCommand {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("LaunchCommand")
+            .field("program", &self.program)
+            .field("argument_count", &self.args.len())
+            .field("working_directory", &self.working_directory)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Why a launch did not reach a successful exit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LaunchError {
+    /// The program could not be started, with the reason the platform gave.
+    NotFound(String),
+    /// The process ran, but its console output could not be fully captured.
+    ConsoleOutput(String),
+}
+
+impl std::fmt::Display for LaunchError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotFound(reason) => write!(formatter, "cannot start the program: {reason}"),
+            Self::ConsoleOutput(reason) => {
+                write!(formatter, "could not capture console output: {reason}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for LaunchError {}

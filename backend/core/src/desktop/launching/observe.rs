@@ -211,7 +211,7 @@ impl Observation {
         self.notice(Some(state), None);
     }
 
-    fn notice(&self, state: Option<LaunchState>, signal: Option<axlauncher_spi::GameSignal>) {
+    fn notice(&self, state: Option<LaunchState>, signal: Option<axlauncher_spi::game::GameSignal>) {
         publish_progress(
             &self.events,
             &self.initial,
@@ -225,7 +225,7 @@ impl Observation {
 
     pub(super) fn game_notice(
         &self,
-    ) -> impl Fn(Option<axlauncher_spi::GameSignal>) + Send + Sync + 'static {
+    ) -> impl Fn(Option<axlauncher_spi::game::GameSignal>) + Send + Sync + 'static {
         let events = self.events.clone();
         let initial = self.initial;
         let finished = Arc::clone(&self.finished);
@@ -341,7 +341,7 @@ fn publish_progress(
     delivered: &Mutex<Option<Delivery>>,
     snapshot: &Mutex<ProgressState>,
     state: Option<LaunchState>,
-    signal: Option<axlauncher_spi::GameSignal>,
+    signal: Option<axlauncher_spi::game::GameSignal>,
 ) {
     let mut snapshot = snapshot
         .lock()
@@ -356,10 +356,10 @@ fn publish_progress(
         snapshot.event.state = state;
     }
     match signal {
-        Some(axlauncher_spi::GameSignal::Ready) => snapshot.event.state = LaunchState::Ready,
-        Some(axlauncher_spi::GameSignal::WindowShown) => snapshot.event.window_shown = true,
-        Some(axlauncher_spi::GameSignal::SlowStart) => snapshot.event.slow_start = true,
-        None => {}
+        Some(axlauncher_spi::game::GameSignal::Ready) => snapshot.event.state = LaunchState::Ready,
+        Some(axlauncher_spi::game::GameSignal::WindowShown) => snapshot.event.window_shown = true,
+        Some(axlauncher_spi::game::GameSignal::SlowStart) => snapshot.event.slow_start = true,
+        Some(axlauncher_spi::game::GameSignal::Spawned(_)) | None => {}
     }
     if previous == snapshot.event {
         return;

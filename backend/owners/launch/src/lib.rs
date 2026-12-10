@@ -41,9 +41,10 @@ pub mod java_paths {
     };
 }
 
-pub use axlauncher_spi::{Java, JavaMode, LaunchCommand, LaunchError};
+pub use axlauncher_spi::game::{LaunchCommand, LaunchError};
+pub use axlauncher_spi::{Java, JavaMode};
 
-use axlauncher_spi::Launcher;
+use axlauncher_spi::game::Launcher;
 
 /// Starts the command as a child process and waits for it.
 #[derive(Debug, Default)]
@@ -52,8 +53,8 @@ pub struct ProcessLauncher;
 impl Launcher for ProcessLauncher {
     async fn launch(
         &self,
-        launch: axlauncher_spi::GameLaunch<'_>,
-    ) -> Result<axlauncher_spi::GameRun, LaunchError> {
+        launch: axlauncher_spi::game::GameLaunch<'_>,
+    ) -> Result<axlauncher_spi::game::GameRun, LaunchError> {
         process::run(launch).await
     }
 }

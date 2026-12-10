@@ -36,7 +36,7 @@ mod processor_check;
 use player::resolve_session;
 use preflight::{heap_policy, preferred_game_language};
 
-pub use axlauncher_spi::{CrashKind, ExitStatusFacts, GameTermination, StartupFailure};
+pub use axlauncher_spi::game::{CrashKind, ExitStatusFacts, GameTermination, StartupFailure};
 pub use observe::{LaunchEvent, LaunchFailureKind, LaunchOutcome, LaunchState, LaunchTerminal};
 pub use player::Player;
 #[cfg(feature = "dev-tools")]
@@ -64,16 +64,16 @@ pub enum LaunchFailure {
 /// Controls cancellation before spawn and user-requested stop during a game.
 #[derive(Clone, Default)]
 pub struct LaunchControl {
-    stop: axlauncher_spi::StopSignal,
+    stop: axlauncher_spi::game::StopSignal,
     installation: axlauncher_worker::Cancellation,
 }
 impl LaunchControl {
     pub fn stop(&self) {
-        self.stop.request();
+        self.stop.store(true, std::sync::atomic::Ordering::Release);
         self.installation.cancel();
     }
     pub fn is_requested(&self) -> bool {
-        self.stop.is_requested()
+        self.stop.load(std::sync::atomic::Ordering::Acquire)
     }
 }
 
@@ -155,6 +155,13 @@ impl LaunchJob {
 
     pub fn version_id(&self) -> &str {
         &self.request.version_id
+    }
+
+    fn diagnostic_cache(&self) -> std::io::Result<Option<axlauncher_content_index::Cache>> {
+        self.instance
+            .content_instance()
+            .map(|instance| instance.read_cache())
+            .transpose()
     }
 
     fn lock_version(&self) -> Result<Option<[std::fs::File; 2]>, LaunchFailure> {
@@ -378,25 +385,21 @@ impl LaunchAttempt {
     ) -> Result<(), LaunchFailure> {
         let axlauncher_launch::LaunchOutcome { run, command, .. } = outcome;
         if let Some(observation) = self.observation.as_mut() {
-            let has_report = diagnostics::record(
-                observation.scope(),
-                self.job.version_id(),
-                self.job.game_tree(),
-                &command,
-                &run,
-                session,
-            )
-            .inspect_err(|error| tracing::error!(%error, "game diagnosis could not be prepared"))
-            .unwrap_or(false);
+            let has_report =
+                diagnostics::record(observation.scope(), &self.job, &command, &run, session)
+                    .inspect_err(
+                        |error| tracing::error!(%error, "game diagnosis could not be prepared"),
+                    )
+                    .unwrap_or(false);
             observation.record_run(run.exit, has_report);
         }
         let outcome = match run.termination {
-            axlauncher_spi::GameTermination::Exited => LaunchOutcome::Exited,
-            axlauncher_spi::GameTermination::Stopped => LaunchOutcome::Stopped,
-            axlauncher_spi::GameTermination::StartupFailed(kind) => {
+            axlauncher_spi::game::GameTermination::Exited => LaunchOutcome::Exited,
+            axlauncher_spi::game::GameTermination::Stopped => LaunchOutcome::Stopped,
+            axlauncher_spi::game::GameTermination::StartupFailed(kind) => {
                 return self.fail(LaunchFailure::StartupFailed(kind)).await;
             }
-            axlauncher_spi::GameTermination::Crashed(kind) => {
+            axlauncher_spi::game::GameTermination::Crashed(kind) => {
                 return self.fail(LaunchFailure::Crashed(kind)).await;
             }
         };
@@ -431,7 +434,7 @@ fn launch_error(error: FlowError) -> LaunchFailure {
     match error {
         FlowError::NoMatchingJava { required, .. } => LaunchFailure::JavaRequired(required),
         FlowError::Launch {
-            source: axlauncher_spi::LaunchError::NotFound(_),
+            source: axlauncher_spi::game::LaunchError::NotFound(_),
             ..
         } => LaunchFailure::StartupFailed(StartupFailure::SpawnFailed),
         error => LaunchFailure::Failed(error.to_string()),

@@ -3,7 +3,7 @@
 
 use axlauncher_mod_metadata::ModManifest;
 use axlauncher_spi::game::ConsoleRecord;
-use axlauncher_spi::{ExitStatusFacts, GameTermination};
+use axlauncher_spi::game::{ExitStatusFacts, GameTermination};
 use serde::{Deserialize, Serialize};
 
 pub struct AnalysisInput<'a> {
@@ -48,6 +48,7 @@ pub enum SourceKind {
     ReportDetails,
     LogEventError,
     HsErrFrame,
+    JvmInitialization,
     JvmStderr,
     Exit,
 }

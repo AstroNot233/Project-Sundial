@@ -5,7 +5,7 @@ use crate::{
     Analysis, AnalysisInput, Confidence, CrashReport, Evidence, Finding, JvmFatalError, LogEvent,
     SourceKind, Unrecognized, analyzers, rules,
 };
-use axlauncher_spi::GameTermination;
+use axlauncher_spi::game::GameTermination;
 use axlauncher_spi::game::Stream;
 
 pub fn analyze(input: &AnalysisInput<'_>) -> Analysis {
@@ -120,7 +120,7 @@ fn evidence(input: &AnalysisInput<'_>, report: &CrashReport) -> Vec<Evidence> {
     if report.terminal_exception().is_none() {
         push_fatal(&mut evidence, &raw_logs, input.console);
     }
-    push_console(&mut evidence, input.console);
+    push_console(&mut evidence, input.console, input.ready);
     for event in raw_logs
         .iter()
         .flatten()
@@ -167,10 +167,30 @@ fn report_evidence(report: &CrashReport) -> Vec<Evidence> {
     evidence
 }
 
-fn push_console(evidence: &mut Vec<Evidence>, console: &[axlauncher_spi::game::ConsoleRecord]) {
+fn push_console(
+    evidence: &mut Vec<Evidence>,
+    console: &[axlauncher_spi::game::ConsoleRecord],
+    ready: bool,
+) {
     for (line, record) in console.iter().enumerate().rev() {
         if record.stream == Stream::Stderr && record.level.is_none() {
             push(evidence, SourceKind::JvmStderr, line + 1, &record.text);
+        }
+        if !ready
+            && record.stream == Stream::Stdout
+            && record.level.is_none()
+            && ((record
+                .text
+                .starts_with("Could not reserve enough space for ")
+                && record.text.ends_with(" object heap"))
+                || record.text.starts_with("Invalid maximum heap size"))
+        {
+            push(
+                evidence,
+                SourceKind::JvmInitialization,
+                line + 1,
+                &record.text,
+            );
         }
         if matches!(record.level.as_deref(), Some("ERROR" | "FATAL")) {
             push(evidence, SourceKind::LogEventError, line + 1, &record.text);
@@ -222,7 +242,7 @@ fn rank(source: SourceKind) -> u8 {
     match source {
         SourceKind::TerminalException => 6,
         SourceKind::HsErrFrame => 5,
-        SourceKind::JvmStderr => 4,
+        SourceKind::JvmInitialization | SourceKind::JvmStderr => 4,
         SourceKind::ExceptionChain | SourceKind::ReportDetails => 3,
         SourceKind::Exit => 2,
         SourceKind::LogEventError => 1,

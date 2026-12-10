@@ -27,7 +27,7 @@ pub use folders::{
 };
 mod instance_files;
 mod instance_folders;
-pub use instance_files::{InstanceFileBlocker, InstanceFiles};
+pub use instance_files::{DiagnosticDirectory, InstanceFileBlocker, InstanceFiles};
 mod game_marker;
 mod relocation;
 pub use game_marker::{GameMarker, workspace_games_running};

@@ -3,7 +3,7 @@
 
 use super::{exit::ExitFacts, tree::Tree};
 use axlauncher_game_window::{WindowProbe, is_loader_window, request_close, visible_windows};
-use axlauncher_spi::{GameObserver, GameSignal, StopSignal};
+use axlauncher_spi::game::{GameObserver, GameSignal, StopSignal};
 use std::{
     io,
     process::Child,
@@ -27,6 +27,10 @@ pub(super) struct Supervisor {
 }
 
 impl Supervisor {
+    pub(super) fn is_stopping(&self) -> bool {
+        self.stopping.is_some()
+    }
+
     pub(super) fn new() -> Self {
         let started = Instant::now();
         Self {
@@ -46,19 +50,19 @@ impl Supervisor {
         tree: &Tree,
         child: &mut Child,
         facts: &Arc<Mutex<ExitFacts>>,
-        observer: &dyn GameObserver,
+        observer: &GameObserver,
         stop: &StopSignal,
     ) -> io::Result<()> {
         let ready = facts
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .is_ready();
-        if stop.is_requested() {
+        if stop.load(std::sync::atomic::Ordering::Acquire) {
             self.stop(tree, child, facts)?;
         }
         if !ready && !self.slow_start && self.started.elapsed() >= SLOW_START {
             self.slow_start = true;
-            observer.signal(GameSignal::SlowStart);
+            observer(GameSignal::SlowStart);
         }
         if (!ready || !self.window_shown) && Instant::now() >= self.probe_at {
             self.probe_at = Instant::now() + Duration::from_secs(1);
@@ -72,7 +76,7 @@ impl Supervisor {
         tree: &Tree,
         child: &Child,
         facts: &Arc<Mutex<ExitFacts>>,
-        observer: &dyn GameObserver,
+        observer: &GameObserver,
     ) {
         let windows = tree
             .process_ids(child)
@@ -89,7 +93,7 @@ impl Supervisor {
         }
         if !self.window_shown {
             self.window_shown = true;
-            observer.signal(GameSignal::WindowShown);
+            observer(GameSignal::WindowShown);
         }
         if self.window_since.get_or_insert_with(Instant::now).elapsed() < WINDOW_SETTLE {
             return;

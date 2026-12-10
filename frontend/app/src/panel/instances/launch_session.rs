@@ -5,6 +5,7 @@
 
 use std::path::Path;
 
+use axlauncher_core::desktop::events::EventView;
 use axlauncher_core::desktop::launching::{
     LaunchFailureKind, LaunchOutcome, LaunchState, LaunchTerminal,
 };
@@ -62,27 +63,8 @@ impl RootView {
                     let Some(event) = event else {
                         return;
                     };
-                    let report = event.payload().has_report().then_some(event.payload().attempt());
-                    if let Some(event) = updates.try_latest() {
-                        let _ = view.update(cx, |view, cx| {
-                            view.set_launch(
-                                &directory,
-                                &version,
-                                launch_status(event.payload()),
-                                cx,
-                            )
-                        });
-                    }
-                    if view.update(cx, |view, cx| {
-                        view.apply_launch_terminal(&directory, &version, event, cx)
-                    }).is_ok()
-                        && let Some(report) = report
-                        && let Err(error) = cx.update_window(window, |_, window, cx| {
-                            super::crash_dialog::open_report(report, window, cx);
-                        })
-                    {
-                        tracing::debug!(%error, "Launch window closed before the crash report arrived");
-                    }
+                    let latest = updates.try_latest().map(|event| launch_status(event.payload()));
+                    Self::finish_watch(&view, (&directory, &version), event, latest, window, cx);
                     return;
                 }
             }
@@ -94,8 +76,12 @@ impl RootView {
         directory: &Path,
         version: &str,
         terminal: axlauncher_core::desktop::events::EventView<LaunchTerminal>,
+        latest: Option<Launch>,
         cx: &mut Context<'_, Self>,
     ) {
+        if let Some(latest) = latest {
+            self.set_launch(directory, version, latest, cx);
+        }
         self.launch_controls.remove(directory);
         if terminal.payload().has_report() {
             self.crash_reports
@@ -163,6 +149,36 @@ impl RootView {
             .insert(directory.to_path_buf(), (version.to_owned(), launch));
         self.sync_content_busy(cx);
         cx.notify();
+    }
+}
+
+impl RootView {
+    fn finish_watch(
+        view: &WeakEntity<RootView>,
+        instance: (&Path, &str),
+        event: EventView<LaunchTerminal>,
+        latest: Option<Launch>,
+        window: AnyWindowHandle,
+        cx: &mut AsyncApp,
+    ) {
+        let (directory, version) = instance;
+        let report = event
+            .payload()
+            .has_report()
+            .then_some(event.payload().attempt());
+        let applied = view.update(cx, |view, cx| {
+            view.apply_launch_terminal(directory, version, event, latest, cx)
+        });
+        if applied.is_err() {
+            return;
+        }
+        if let Some(report) = report
+            && let Err(error) = cx.update_window(window, |_, window, cx| {
+                super::crash_dialog::open_report(report, window, cx);
+            })
+        {
+            tracing::debug!(%error, "Launch window closed before the crash report arrived");
+        }
     }
 }
 

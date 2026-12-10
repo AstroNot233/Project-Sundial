@@ -10,8 +10,9 @@ use axlauncher_download_spi::{DownloadFailure, DownloadJob, ExtraDigest, FileDow
 use axlauncher_install::loader::check_instance_files;
 use axlauncher_launch::{GameLanguage, LaunchRequest, Target, chain, flow};
 use axlauncher_network_spi::{FetchError, Network};
-use axlauncher_spi::Launcher;
-use axlauncher_spi::{Java, JavaMode, LaunchCommand, LaunchError};
+use axlauncher_spi::game::Launcher;
+use axlauncher_spi::game::{LaunchCommand, LaunchError};
+use axlauncher_spi::{Java, JavaMode};
 use axlauncher_storage::{AssetPath, GameDir, ManagedFile, VersionPath};
 use serde_json::json;
 
@@ -197,11 +198,11 @@ struct RecordingLauncher;
 impl Launcher for RecordingLauncher {
     async fn launch(
         &self,
-        _: axlauncher_spi::GameLaunch<'_>,
-    ) -> Result<axlauncher_spi::GameRun, LaunchError> {
-        Ok(axlauncher_spi::GameRun {
-            termination: axlauncher_spi::GameTermination::Exited,
-            exit: axlauncher_spi::ExitStatusFacts {
+        _: axlauncher_spi::game::GameLaunch<'_>,
+    ) -> Result<axlauncher_spi::game::GameRun, LaunchError> {
+        Ok(axlauncher_spi::game::GameRun {
+            termination: axlauncher_spi::game::GameTermination::Exited,
+            exit: axlauncher_spi::game::ExitStatusFacts {
                 code: Some(0),
                 signal: None,
             },

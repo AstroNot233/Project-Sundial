@@ -27,8 +27,8 @@ fn every_port_error_is_display_and_error() {
     is_display::<axlauncher_spi::InstallError>();
     is_error::<axlauncher_spi::InstallError>();
 
-    is_display::<axlauncher_spi::LaunchError>();
-    is_error::<axlauncher_spi::LaunchError>();
+    is_display::<axlauncher_spi::game::LaunchError>();
+    is_error::<axlauncher_spi::game::LaunchError>();
 
     is_display::<axlauncher_spi::LoaderError>();
     is_error::<axlauncher_spi::LoaderError>();
@@ -36,7 +36,7 @@ fn every_port_error_is_display_and_error() {
     is_display_and_error::<axlauncher_network_spi::FetchError>();
     is_display_and_error::<axlauncher_spi::StorageError>();
     is_display_and_error::<axlauncher_spi::InstallError>();
-    is_display_and_error::<axlauncher_spi::LaunchError>();
+    is_display_and_error::<axlauncher_spi::game::LaunchError>();
     is_display_and_error::<axlauncher_spi::LoaderError>();
 }
 
@@ -48,7 +48,7 @@ fn a_port_error_reads_as_a_sentence() {
     let retryable = axlauncher_network_spi::FetchError::Retryable("timed out".into());
     assert!(retryable.to_string().contains("timed out"));
 
-    let missing = axlauncher_spi::LaunchError::NotFound("no such file".into());
+    let missing = axlauncher_spi::game::LaunchError::NotFound("no such file".into());
     assert!(missing.to_string().contains("no such file"));
 }
 

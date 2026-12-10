@@ -6,9 +6,13 @@ use axlauncher_crash_analysis::{Candidate, Limits, RedactionCounts, select};
 pub use axlauncher_log_share::{Insights, LogId, UploadedFile};
 use axlauncher_log_share::{LogShare, LogShareError, MetadataEntry, Upload, UploadFile, Uploaded};
 use axlauncher_network::{DnsResolution, auth::AuthHttp};
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+};
 
 type ClientCache = Mutex<Option<Arc<LogShare<AuthHttp>>>>;
+type Redactions = BTreeMap<String, RedactionCounts>;
 static DOH: ClientCache = Mutex::new(None);
 static SYSTEM: ClientCache = Mutex::new(None);
 static HISTORY: Mutex<Vec<UploadRecord>> = Mutex::new(Vec::new());
@@ -50,6 +54,16 @@ impl UploadPreview {
     pub fn counts(&self) -> RedactionCounts {
         self.counts
     }
+    pub fn metadata(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.upload.metadata.iter().filter_map(|entry| {
+            entry
+                .visible
+                .then_some((entry.key.as_str(), entry.value.as_str()?))
+        })
+    }
+    pub fn source(&self) -> &str {
+        &self.upload.source
+    }
     pub fn content(&self, name: &str) -> Option<&str> {
         self.upload
             .files
@@ -83,25 +97,30 @@ async fn prepare_request(report: &RunReport) -> Result<UploadPreview, String> {
         .limits()
         .await
         .map_err(|error| error.to_string())?;
-    let (files, counts) = upload_files(report, &limits)?;
-    let upload = Upload {
-        files,
+    let (files, redactions) = candidates(report)?;
+    let mut upload = Upload {
+        files: Vec::new(),
         metadata: metadata(report),
         source: concat!("axolotl/", env!("CARGO_PKG_VERSION")).to_owned(),
     };
-    axlauncher_log_share::validate_body_size(&upload, limits.max_request_body_bytes)
-        .map_err(|error| error.to_string())?;
+    fit_upload(&mut upload, &files, &limits).map_err(|error| error.to_string())?;
+    let mut counts = RedactionCounts::default();
+    for file in &upload.files {
+        if let Some(redacted) = redactions.get(&file.name) {
+            counts.tokens += redacted.tokens;
+            counts.user_paths += redacted.user_paths;
+            counts.ips += redacted.ips;
+            counts.player += redacted.player;
+        }
+    }
     Ok(UploadPreview { upload, counts })
 }
 
-fn upload_files(
-    report: &RunReport,
-    limits: &axlauncher_log_share::Limits,
-) -> Result<(Vec<UploadFile>, RedactionCounts), String> {
+fn candidates(report: &RunReport) -> Result<(Vec<Candidate>, Redactions), String> {
     let entries = diagnostics::export::redacted_files(report, |name| {
         name.starts_with("logs/") || name == "analysis.json"
     })?;
-    let mut redactions = std::collections::BTreeMap::new();
+    let mut redactions = BTreeMap::new();
     let files = entries
         .into_iter()
         .map(|(entry, counts)| {
@@ -120,33 +139,36 @@ fn upload_files(
             }
         })
         .collect::<Vec<_>>();
-    let mut counts = RedactionCounts::default();
-    let files = select(
-        &files,
-        Limits {
-            files: limits.max_files.min(200),
-            bytes: limits.max_total_bytes.min(20 * 1024 * 1024),
-        },
-    )
-    .into_iter()
-    .filter(|file| {
-        file.name != "analysis.json"
-            || serde_json::from_str::<serde_json::Value>(&file.content).is_ok()
-    })
-    .map(|file| {
-        if let Some(redacted) = redactions.remove(&file.name) {
-            counts.tokens += redacted.tokens;
-            counts.user_paths += redacted.user_paths;
-            counts.ips += redacted.ips;
-            counts.player += redacted.player;
+    Ok((files, redactions))
+}
+
+fn fit_upload(
+    upload: &mut Upload,
+    candidates: &[Candidate],
+    limits: &axlauncher_log_share::Limits,
+) -> Result<(), LogShareError> {
+    let files = limits.max_files.min(200);
+    let mut bytes = limits
+        .max_total_bytes
+        .min(20 * 1024 * 1024)
+        .min(limits.max_request_body_bytes);
+    loop {
+        upload.files = select(candidates, Limits { files, bytes })
+            .into_iter()
+            .filter(|file| {
+                file.name != "analysis.json"
+                    || serde_json::from_str::<serde_json::Value>(&file.content).is_ok()
+            })
+            .map(|file| UploadFile {
+                name: file.name,
+                content: file.content,
+            })
+            .collect();
+        match axlauncher_log_share::validate_body_size(upload, limits.max_request_body_bytes) {
+            Err(LogShareError::TooLarge) if !upload.files.is_empty() && bytes > 1 => bytes /= 2,
+            result => return result,
         }
-        UploadFile {
-            name: file.name,
-            content: file.content,
-        }
-    })
-    .collect();
-    Ok((files, counts))
+    }
 }
 
 fn metadata(report: &RunReport) -> Vec<MetadataEntry> {
@@ -199,6 +221,15 @@ pub fn history() -> Vec<UploadRecord> {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone()
+}
+
+pub fn record(id: &LogId) -> Option<UploadRecord> {
+    HISTORY
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .find(|record| record.id() == id)
+        .cloned()
 }
 
 async fn delete_request(ids: &[LogId]) -> Result<(), String> {

@@ -84,6 +84,7 @@ fn parse_scope(scope: &str) -> Result<SourceKind, String> {
         "log-event-error" => Ok(SourceKind::LogEventError),
         "hs-err-frame" => Ok(SourceKind::HsErrFrame),
         "jvm-stderr" => Ok(SourceKind::JvmStderr),
+        "jvm-initialization" => Ok(SourceKind::JvmInitialization),
         "report-details" => Ok(SourceKind::ReportDetails),
         "exit" => Ok(SourceKind::Exit),
         _ => Err(format!("unknown rule scope: {scope}")),

@@ -1,6 +1,6 @@
-[14Apr2025 11:43:03.532] [main/INFO] [cpw.mods.modlauncher.Launcher/MODLAUNCHER]: ModLauncher running: args [--username, NutellaGolem, --version, 1.20.1, --gameDir, /home/julian/.local/share/PrismLauncher/instances/Duplicate Mods Test/minecraft, --assetsDir, /home/julian/.local/share/PrismLauncher/assets, --assetIndex, 5, --uuid, abcd9e565ac2490c8bc96c1cad18f506, --accessToken, ❄❄❄❄❄❄❄❄, --userType, msa, --versionType, release, --launchTarget, forgeclient, --fml.forgeVersion, 47.4.0, --fml.mcVersion, 1.20.1, --fml.forgeGroup, net.minecraftforge, --fml.mcpVersion, 20230612.114412, --width, 854, --height, 480]
+[14Apr2025 11:43:03.532] [main/INFO] [cpw.mods.modlauncher.Launcher/MODLAUNCHER]: ModLauncher running: args [--username, <redacted>, --version, 1.20.1, --gameDir, /fixture/instance, --assetsDir, /fixture/assets, --assetIndex, 5, --uuid, <redacted>, --accessToken, <redacted>, --userType, msa, --versionType, release, --launchTarget, forgeclient, --fml.forgeVersion, 47.4.0, --fml.mcVersion, 1.20.1, --fml.forgeGroup, net.minecraftforge, --fml.mcpVersion, 20230612.114412, --width, 854, --height, 480]
 [14Apr2025 11:43:03.534] [main/INFO] [cpw.mods.modlauncher.Launcher/MODLAUNCHER]: ModLauncher 10.0.9+10.0.9+main.dcd20f30 starting: java version 17.0.12 by JetBrains s.r.o.; OS Linux arch amd64 version 6.13.8-200.fc41.x86_64
-[14Apr2025 11:43:03.602] [main/WARN] [net.minecraftforge.fml.loading.FMLConfig/CORE]: Configuration file /home/julian/.local/share/PrismLauncher/instances/Duplicate Mods Test/minecraft/config/fml.toml is not correct. Correcting
+[14Apr2025 11:43:03.602] [main/WARN] [net.minecraftforge.fml.loading.FMLConfig/CORE]: Configuration file /fixture/instance
 [14Apr2025 11:43:03.603] [main/INFO] [net.minecraftforge.fml.loading.FMLConfig/CORE]: Incorrect key [earlyWindowSkipGLVersions] was corrected from null to []
 [14Apr2025 11:43:03.604] [main/INFO] [net.minecraftforge.fml.loading.FMLConfig/CORE]: Incorrect key [earlyWindowLogHelpMessage] was corrected from null to true
 [14Apr2025 11:43:03.604] [main/INFO] [net.minecraftforge.fml.loading.FMLConfig/CORE]: Incorrect key [earlyWindowSquir] was corrected from null to false
@@ -17,12 +17,12 @@ D) If still not working after trying all of the above, ask for further help on t
 
 You can safely ignore this message if the game starts up successfully.
 [14Apr2025 11:43:03.855] [main/INFO] [EARLYDISPLAY/]: Requested GL version 4.6 got version 4.6
-[14Apr2025 11:43:03.923] [main/INFO] [mixin/]: SpongePowered MIXIN Subsystem Version=0.8.5 Source=union:/home/julian/.local/share/PrismLauncher/libraries/org/spongepowered/mixin/0.8.5/mixin-0.8.5.jar%23140!/ Service=ModLauncher Env=CLIENT
+[14Apr2025 11:43:03.923] [main/INFO] [mixin/]: SpongePowered MIXIN Subsystem Version=0.8.5 Source=union:/fixture/instance!/ Service=ModLauncher Env=CLIENT
 [14Apr2025 11:43:03.988] [pool-2-thread-1/INFO] [EARLYDISPLAY/]: GL info: NVIDIA GeForce RTX 3050 Ti Laptop GPU/PCIe/SSE2 GL version 4.6.0 NVIDIA 570.133.07, NVIDIA Corporation
-[14Apr2025 11:43:04.095] [main/WARN] [net.minecraftforge.fml.loading.moddiscovery.ModFileParser/LOADING]: Mod file /home/julian/.local/share/PrismLauncher/libraries/net/minecraftforge/fmlcore/1.20.1-47.4.0/fmlcore-1.20.1-47.4.0.jar is missing mods.toml file
-[14Apr2025 11:43:04.096] [main/WARN] [net.minecraftforge.fml.loading.moddiscovery.ModFileParser/LOADING]: Mod file /home/julian/.local/share/PrismLauncher/libraries/net/minecraftforge/javafmllanguage/1.20.1-47.4.0/javafmllanguage-1.20.1-47.4.0.jar is missing mods.toml file
-[14Apr2025 11:43:04.097] [main/WARN] [net.minecraftforge.fml.loading.moddiscovery.ModFileParser/LOADING]: Mod file /home/julian/.local/share/PrismLauncher/libraries/net/minecraftforge/lowcodelanguage/1.20.1-47.4.0/lowcodelanguage-1.20.1-47.4.0.jar is missing mods.toml file
-[14Apr2025 11:43:04.098] [main/WARN] [net.minecraftforge.fml.loading.moddiscovery.ModFileParser/LOADING]: Mod file /home/julian/.local/share/PrismLauncher/libraries/net/minecraftforge/mclanguage/1.20.1-47.4.0/mclanguage-1.20.1-47.4.0.jar is missing mods.toml file
+[14Apr2025 11:43:04.095] [main/WARN] [net.minecraftforge.fml.loading.moddiscovery.ModFileParser/LOADING]: Mod file /fixture/instance
+[14Apr2025 11:43:04.096] [main/WARN] [net.minecraftforge.fml.loading.moddiscovery.ModFileParser/LOADING]: Mod file /fixture/instance
+[14Apr2025 11:43:04.097] [main/WARN] [net.minecraftforge.fml.loading.moddiscovery.ModFileParser/LOADING]: Mod file /fixture/instance
+[14Apr2025 11:43:04.098] [main/WARN] [net.minecraftforge.fml.loading.moddiscovery.ModFileParser/LOADING]: Mod file /fixture/instance
 [14Apr2025 11:43:04.120] [main/ERROR] [net.minecraftforge.fml.loading.UniqueModListBuilder/LOADING]: Found duplicate mods:
 	Mod ID: 'rubidium' from mod files: rubidium-mc1.20.1-0.7.1.jar, embeddium-0.3.31+mc1.20.1.jar
 [14Apr2025 11:43:04.121] [main/ERROR] [net.minecraftforge.fml.loading.moddiscovery.ModDiscoverer/SCAN]: Failed to build unique mod list after mod discovery.

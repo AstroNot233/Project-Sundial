@@ -20,8 +20,8 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
 
-use axlauncher_spi::{ExitStatusFacts, GameLaunch, GameObserver, GameRun, StopSignal};
-use axlauncher_spi::{LaunchCommand, LaunchError};
+use axlauncher_spi::game::{ExitStatusFacts, GameLaunch, GameObserver, GameRun, StopSignal};
+use axlauncher_spi::game::{LaunchCommand, LaunchError};
 use axlauncher_storage::sanitize_child_environment;
 
 use crate::platform;
@@ -50,7 +50,7 @@ pub(crate) fn run(launch: GameLaunch<'_>) -> impl Future<Output = Result<GameRun
 fn wait(
     command: &LaunchCommand,
     token: Option<&str>,
-    observer: Arc<dyn GameObserver>,
+    observer: Arc<GameObserver>,
     stop: StopSignal,
 ) -> Result<GameRun, LaunchError> {
     let mut log = axlauncher_storage::open_instance_console_log(&command.working_directory)
@@ -58,6 +58,9 @@ fn wait(
             LaunchError::NotFound(format!("cannot open the instance console log: {error}"))
         })?;
     let mut tree = tree::Tree::new().map_err(console_error)?;
+    let artifacts = crate::artifacts::ArtifactReader::open(&command.working_directory)
+        .inspect_err(|error| tracing::warn!(%error, "Could not pin the game diagnostic directory"))
+        .ok();
     let started = std::time::SystemTime::now();
     let mut child = build(command)
         .stdout(Stdio::piped())
@@ -68,7 +71,7 @@ fn wait(
     if let Err(error) = tree.attach(&child) {
         tracing::warn!(%error, "game tree assignment failed");
     }
-    observer.spawned(child.id());
+    observer(axlauncher_spi::game::GameSignal::Spawned(child.id()));
     let facts = Arc::new(Mutex::new(exit::ExitFacts::default()));
     let status = capture(
         &mut child,
@@ -93,14 +96,7 @@ fn wait(
         code: status.code(),
         signal,
     };
-    Ok(facts.finish(
-        status,
-        stop.is_requested(),
-        command,
-        child.id(),
-        started,
-        log.path(),
-    ))
+    Ok(facts.finish(status, artifacts.as_ref(), child.id(), started, log.path()))
 }
 
 fn capture(
@@ -109,7 +105,7 @@ fn capture(
     token: Option<&str>,
     tree: &tree::Tree,
     facts: &Arc<Mutex<exit::ExitFacts>>,
-    observer: Arc<dyn GameObserver>,
+    observer: Arc<GameObserver>,
     stop: &StopSignal,
 ) -> Result<std::process::ExitStatus, LaunchError> {
     let stdout = child
@@ -149,7 +145,7 @@ fn capture(
     let mut supervisor = supervise::Supervisor::new();
     let status = loop {
         if let Some(status) = tree
-            .poll_exit(child, stop.is_requested())
+            .poll_exit(child, supervisor.is_stopping())
             .map_err(console_error)?
         {
             break status;

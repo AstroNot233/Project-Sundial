@@ -16,7 +16,7 @@ mod version_id_tests;
 
 #[path = "preflight_tests.rs"]
 mod preflight_tests;
-use axlauncher_spi::LaunchCommand;
+use axlauncher_spi::game::LaunchCommand;
 use std::fs;
 use std::future::Future;
 use std::io::Write;
@@ -275,16 +275,16 @@ impl Recorder {
 impl Launcher for Recorder {
     async fn launch(
         &self,
-        launch: axlauncher_spi::GameLaunch<'_>,
-    ) -> Result<axlauncher_spi::GameRun, LaunchError> {
+        launch: axlauncher_spi::game::GameLaunch<'_>,
+    ) -> Result<axlauncher_spi::game::GameRun, LaunchError> {
         let command = launch.command;
         self.commands
             .lock()
             .expect("recorded commands")
             .push(command);
-        Ok(axlauncher_spi::GameRun {
-            termination: axlauncher_spi::GameTermination::Exited,
-            exit: axlauncher_spi::ExitStatusFacts {
+        Ok(axlauncher_spi::game::GameRun {
+            termination: axlauncher_spi::game::GameTermination::Exited,
+            exit: axlauncher_spi::game::ExitStatusFacts {
                 code: Some(0),
                 signal: None,
             },
@@ -301,8 +301,8 @@ struct Refusing;
 impl Launcher for Refusing {
     async fn launch(
         &self,
-        _launch: axlauncher_spi::GameLaunch<'_>,
-    ) -> Result<axlauncher_spi::GameRun, LaunchError> {
+        _launch: axlauncher_spi::game::GameLaunch<'_>,
+    ) -> Result<axlauncher_spi::game::GameRun, LaunchError> {
         Err(LaunchError::NotFound("no such executable".to_owned()))
     }
 }

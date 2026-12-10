@@ -57,7 +57,7 @@ async fn desktop_auth_rejects_http_without_connecting() {
     listener.set_nonblocking(true).unwrap();
     let url = format!("http://{}/test", listener.local_addr().unwrap());
     let key = ApiKey::new(&"x".repeat(32)).unwrap();
-    let request = Request::new(&url, "test").with_api_key(&key);
+    let request = Request::keyed(&url, "test", &key);
 
     let result = AuthHttp::desktop(crate::DnsResolution::Doh)
         .unwrap()
@@ -77,7 +77,7 @@ async fn sends_api_key_and_user_agent_and_only_returns_safe_error_metadata() {
     let expected = key.clone();
     let (url, server) =
         serve_once(move |stream, _, headers| reject_request(stream, headers, &expected));
-    let request = Request::new(&url, "Axolotl-Launcher/test").with_api_key(&key);
+    let request = Request::keyed(&url, "Axolotl-Launcher/test", &key);
     let response = loopback(Duration::from_secs(3))
         .send(request)
         .await
@@ -117,7 +117,7 @@ async fn a_keyed_request_does_not_follow_redirects() {
             )
             .unwrap();
     });
-    let request = Request::new(&url, "test").with_api_key(&key);
+    let request = Request::keyed(&url, "test", &key);
     let response = loopback(Duration::from_secs(3))
         .send(request)
         .await
@@ -133,8 +133,7 @@ async fn a_stalled_keyed_http_response_returns_timeout() {
         let _ = wait.recv_timeout(Duration::from_secs(5));
     });
     let key = ApiKey::new(&"x".repeat(32)).unwrap();
-    let request = Request::new(&url, "test").with_api_key(&key);
-    let request = request.with_timeout(Duration::from_millis(150));
+    let request = Request::keyed(&url, "test", &key).with_timeout(Duration::from_millis(150));
     let result = loopback(Duration::from_secs(3)).send(request).await;
     assert!(matches!(result, Err(TransportError::Timeout)));
     let _ = stop.send(());
@@ -199,9 +198,7 @@ fn request_head(stream: &mut TcpStream) -> (String, Vec<(String, String)>) {
 #[tokio::test]
 async fn delete_sends_a_gzip_body() {
     let (url, server) = serve_once(check_gzip_delete);
-    let request = Request::delete(&url, "test")
-        .with_body(Body::Json(r#"{"files":[]}"#.into()))
-        .with_gzip();
+    let request = Request::delete(&url, "test").with_body(Body::GzipJson(r#"{"files":[]}"#.into()));
     assert_eq!(
         loopback(Duration::from_secs(3))
             .send(request)

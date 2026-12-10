@@ -448,14 +448,9 @@ Finalize modpack changes under the owning root’s commit order. Keep provider
 URLs and suspended staging out of events. Follow the
 [event model](../../docs/architecture/event-model.md) for command finalization.
 
-Each launch attempt reserves a launch scope and one terminal identity before
-the front end subscribes. The attempt publishes `Requested`, `Prepared`,
-`Starting`, `Running` and `Ready` only after the corresponding transition.
-Cumulative snapshots retain window visibility and slow-start flags. The terminal
-is exactly one of `Exited`, `Stopped`, `StartupFailed`, `Crashed`, `Failed` or
-`Canceled`. A launcher stop records intent before interrupting the process tree
-and always yields `Stopped` after spawn. Post-spawn terminals follow child exit. A failure before process start publishes the terminal outcome with
-its safe classification; a dropped attempt cannot leave the view waiting.
+Reserve the launch scope and terminal identity before subscribing. Publish
+exactly one terminal outcome for every attempt, including failures before spawn
+and dropped attempts. For a spawned process, publish after observing exit.
 Launch payloads carry only the attempt identity, state and a bounded failure
 reason, never a session or account credential. The post-launch account refresh
 continues through `LaunchAccountSettled`; the view projects launch state from

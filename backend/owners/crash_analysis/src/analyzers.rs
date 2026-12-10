@@ -20,18 +20,13 @@ pub(crate) fn refine(mods: &[ModManifest], findings: &mut [Finding]) {
                     .iter()
                     .any(|config| !config.is_empty() && text.contains(config))
                     || text.contains(&format!("'{}'", manifest.id))
+                    || (is_dependency_finding(finding.id)
+                        && text.contains(&format!("({})", manifest.id)))
             })
             .map(|manifest| manifest.id.clone())
             .take(12)
             .collect();
-        if ![
-            "fabric-dependencies",
-            "forge-dependencies",
-            "incompatible-mods",
-            "duplicate-mods",
-        ]
-        .contains(&finding.id)
-        {
+        if !is_dependency_finding(finding.id) {
             continue;
         }
         let dependencies = text
@@ -50,4 +45,11 @@ pub(crate) fn refine(mods: &[ModManifest], findings: &mut [Finding]) {
                 .push(("dependencies".to_owned(), <[_]>::join(&dependencies, "\n")));
         }
     }
+}
+
+fn is_dependency_finding(id: &str) -> bool {
+    matches!(
+        id,
+        "fabric-dependencies" | "forge-dependencies" | "incompatible-mods" | "duplicate-mods"
+    )
 }

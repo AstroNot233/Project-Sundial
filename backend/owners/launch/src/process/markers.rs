@@ -23,7 +23,6 @@ pub(super) enum ConsoleFact {
 const MAX_MESSAGE: usize = 16 * 1024;
 const SOUND_READY: &str = "Sound engine started";
 const OPENAL_READY: &str = "OpenAL initialized";
-const RESOURCES_READY: &str = "Reloading ResourceManager";
 
 impl ConsoleScanner {
     pub(super) fn observe(&mut self, line: &str) -> Option<ConsoleFact> {
@@ -157,7 +156,7 @@ fn stage(line: &str) -> Option<ConsoleFact> {
     if line.trim_end().ends_with("Stopping!") {
         return Some(ConsoleFact::Stopping);
     }
-    if [SOUND_READY, OPENAL_READY, RESOURCES_READY]
+    if [SOUND_READY, OPENAL_READY]
         .iter()
         .any(|marker| line.contains(marker))
         || (line.contains("Created: ") && line.contains("-atlas"))

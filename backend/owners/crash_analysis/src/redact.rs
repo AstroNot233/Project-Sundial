@@ -3,6 +3,7 @@
 
 use regex::{Captures, Regex};
 use serde::Serialize;
+use std::path::Path;
 
 #[derive(Debug, Clone, Copy, Default, Serialize)]
 pub struct RedactionCounts {
@@ -18,7 +19,8 @@ pub struct Redactor {
     ipv4: Regex,
     ipv6: Regex,
     identity: Option<Regex>,
-    home: Option<Regex>,
+    user: Option<Regex>,
+    known_paths: Vec<(Regex, &'static str)>,
     secrets: Vec<String>,
 }
 
@@ -34,7 +36,8 @@ impl Redactor {
             ipv4: Regex::new(r"(?:[0-9]{1,3}\.){3}[0-9]{1,3}")?,
             ipv6: Regex::new(r"(?i)(?:[0-9a-f]{0,4}:){2,}[0-9a-f:.]{0,39}(?:%[a-z0-9]+)?")?,
             identity: None,
-            home: None,
+            user: None,
+            known_paths: Vec::new(),
             secrets: Vec::new(),
         })
     }
@@ -62,11 +65,26 @@ impl Redactor {
         Ok(self)
     }
 
-    pub fn with_home(mut self, home: Option<&str>) -> Result<Self, regex::Error> {
-        self.home = home
-            .filter(|home| !home.is_empty())
-            .map(|home| Regex::new(&format!("(?i){}", regex::escape(home))))
+    pub fn with_user(mut self, user: Option<&str>) -> Result<Self, regex::Error> {
+        self.user = user
+            .filter(|user| user.chars().count() >= 3)
+            .map(|user| Regex::new(&format!(r"(?i)\b{}\b", regex::escape(user))))
             .transpose()?;
+        Ok(self)
+    }
+
+    pub fn with_paths<'a>(
+        mut self,
+        paths: impl IntoIterator<Item = (&'a Path, &'static str)>,
+    ) -> Result<Self, regex::Error> {
+        self.known_paths = paths
+            .into_iter()
+            .filter_map(|(path, placeholder)| {
+                let pattern = path_pattern(&path.to_string_lossy());
+                (!pattern.is_empty())
+                    .then(|| Regex::new(&pattern).map(|pattern| (pattern, placeholder)))
+            })
+            .collect::<Result<_, _>>()?;
         Ok(self)
     }
 
@@ -94,17 +112,77 @@ impl Redactor {
                 format!("{}[redacted]", &captures[1])
             })
             .into_owned();
-        if let Some(home) = &self.home {
-            text = replace(home, &text, "[home]", &mut counts.user_paths);
+        let text = self.redact_paths(&text, &mut counts);
+        (text, counts)
+    }
+
+    fn redact_paths(&self, text: &str, counts: &mut RedactionCounts) -> String {
+        let mut ranges = self
+            .known_paths
+            .iter()
+            .flat_map(|(path, replacement)| {
+                path.find_iter(text)
+                    .map(|matched| (matched.range(), *replacement))
+            })
+            .chain(
+                self.paths
+                    .find_iter(text)
+                    .map(|matched| (matched.range(), "[user-path]")),
+            )
+            .collect::<Vec<_>>();
+        ranges.sort_by_key(|(range, _)| (range.start, std::cmp::Reverse(range.len())));
+        let mut result = String::new();
+        let mut previous = 0;
+        let mut selected = ranges.into_iter();
+        while let Some((range, placeholder)) = selected.find(|(range, _)| range.start >= previous) {
+            result.push_str(&self.redact_identifiers(&text[previous..range.start], counts));
+            result.push_str(placeholder);
+            counts.user_paths += 1;
+            previous = range.end;
         }
-        text = replace(&self.paths, &text, "[user-path]", &mut counts.user_paths);
-        text = addresses(&self.ipv4, &text, &mut counts.ips);
+        result.push_str(&self.redact_identifiers(&text[previous..], counts));
+        result
+    }
+
+    fn redact_identifiers(&self, text: &str, counts: &mut RedactionCounts) -> String {
+        let text = self.user.as_ref().map_or_else(
+            || text.to_owned(),
+            |user| replace(user, text, "[user]", &mut counts.user_paths),
+        );
+        let mut text = addresses(&self.ipv4, &text, &mut counts.ips);
         text = addresses(&self.ipv6, &text, &mut counts.ips);
         if let Some(identity) = &self.identity {
             text = replace(identity, &text, "[player]", &mut counts.player);
         }
-        (text, counts)
+        text
     }
+}
+
+fn path_pattern(text: &str) -> String {
+    let text = text.trim_end_matches(['\\', '/']);
+    if text.is_empty() {
+        return String::new();
+    }
+    let separator = r"[\\/]+";
+    let windows = text.as_bytes().get(1) == Some(&b':') || text.starts_with(r"\\");
+    if !windows {
+        return regex::escape(text);
+    }
+    let text = text.strip_prefix(r"\\?\").unwrap_or(text);
+    let unc = text
+        .strip_prefix(r"UNC\")
+        .or_else(|| text.strip_prefix(r"\\"));
+    let parts = unc
+        .unwrap_or(text)
+        .split(['\\', '/'])
+        .map(regex::escape)
+        .collect::<Vec<_>>();
+    let prefix = if unc.is_some() {
+        r"(?:\\\\\?\\UNC\\|[\\/]{2})"
+    } else {
+        r"(?:\\\\\?\\)?"
+    };
+    format!("(?i){prefix}{}", parts.join(separator))
 }
 
 fn uuid_forms(uuid: &str) -> Option<String> {

@@ -2,21 +2,24 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::RunReport;
+use crate::desktop::launching::LaunchJob;
+use axlauncher_content_index::{Cache, ContentPath, ScanFile, Sha1, unix_nanos};
 use axlauncher_crash_analysis::{AnalysisInput, Redactor};
 use axlauncher_launch::{
-    artifacts::{BundleEntry, read_report, read_tail, version_documents},
+    artifacts::{BundleEntry, version_documents},
     plan::Session,
 };
-use axlauncher_mod_metadata::{FileDigest, ModManifest};
-use axlauncher_spi::GameRun;
-use axlauncher_spi::LaunchCommand;
+use axlauncher_mod_metadata::ModManifest;
+use axlauncher_spi::game::GameRun;
+use axlauncher_spi::game::LaunchCommand;
 use axlauncher_spi::game::RunArtifacts;
-use axlauncher_storage::{GameDir, InstanceFiles};
-use std::{fmt::Write as _, io::Read, path::Path};
+use axlauncher_storage::{DiagnosticDirectory, GameDir};
+use std::{fmt::Write as _, path::Path};
+
+const MAX_DIAGNOSTIC_MODS: usize = 4096;
 
 pub(super) fn build(
-    version: &str,
-    game: &GameDir,
+    job: &LaunchJob,
     command: &LaunchCommand,
     run: &GameRun,
     session: &Session,
@@ -26,23 +29,25 @@ pub(super) fn build(
         .as_ref()
         .ok_or("run has no diagnostic artifacts")?;
     let mut notices = Vec::new();
-    let logs = RunLogs::read(artifacts, &mut notices);
-    let (mods, inventory) = inventory(&command.working_directory, &mut notices);
+    let (mods, inventory) = inventory(job, &command.working_directory, &mut notices);
     let analysis = axlauncher_crash_analysis::analyze(&AnalysisInput {
         exit: run.exit,
         termination: run.termination,
         ready: run.ready,
         console: &artifacts.console,
-        report: logs.crash.as_deref(),
-        hs_err: logs.fatal.as_deref(),
-        latest: logs.latest.as_deref(),
-        debug: logs.debug.as_deref(),
+        report: artifacts.crash_report.as_deref(),
+        hs_err: artifacts.jvm_fatal_error.as_deref(),
+        latest: artifacts.latest_log.as_deref(),
+        debug: artifacts.debug_log.as_deref(),
         mods: &mods,
     });
-    let gpu =
-        axlauncher_crash_analysis::CrashReport::parse(logs.crash.as_deref().unwrap_or_default())
-            .gpu;
-    let mut entries = logs.entries(artifacts);
+    let gpu = axlauncher_crash_analysis::CrashReport::parse(
+        artifacts.crash_report.as_deref().unwrap_or_default(),
+    )
+    .gpu;
+    let mut entries = log_entries(artifacts);
+    let version = job.version_id();
+    let game = job.game_tree();
     entries.extend(environment(
         version,
         command,
@@ -59,99 +64,77 @@ pub(super) fn build(
     }
     Ok(RunReport {
         analysis,
-        run: run.clone(),
+        termination: run.termination,
+        console_log: run.console_log.clone(),
         version: version.to_owned(),
         entries,
-        redactor: redactor(session)?,
+        redactor: redactor(session, game, command)?,
         notices,
     })
 }
 
-fn redactor(session: &Session) -> Result<Redactor, String> {
+fn redactor(
+    session: &Session,
+    game: &GameDir,
+    command: &LaunchCommand,
+) -> Result<Redactor, String> {
     let (player, uuid, xuid) = session.diagnostic_identity();
     let host = axlauncher_storage::host_identity();
-    let mut secrets = session
+    let secrets = session
         .console_secret()
         .map(str::to_owned)
         .into_iter()
         .collect::<Vec<_>>();
-    secrets.extend(host.user_name);
     Redactor::new()
         .and_then(|redactor| redactor.with_identity(player, uuid, xuid))
+        .and_then(|redactor| redactor.with_user(host.user_name.as_deref()))
         .and_then(|redactor| {
-            redactor.with_home(
-                host.home
-                    .as_ref()
-                    .map(|home| home.to_string_lossy())
-                    .as_deref(),
+            redactor.with_paths(
+                [
+                    (command.working_directory.as_path(), "[instance]"),
+                    (game.root(), "[game-root]"),
+                ]
+                .into_iter()
+                .chain(host.home.as_deref().map(|home| (home, "[home]"))),
             )
         })
         .map(|redactor| redactor.with_secrets(secrets))
         .map_err(|error| error.to_string())
 }
 
-struct RunLogs {
-    crash: Option<String>,
-    fatal: Option<String>,
-    latest: Option<String>,
-    debug: Option<String>,
+fn log_entries(artifacts: &RunArtifacts) -> Vec<BundleEntry> {
+    let console = artifacts
+        .console
+        .iter()
+        .map(|record| format!("[{:?}] {}\n", record.stream, record.text))
+        .collect();
+    let mut entries = vec![BundleEntry {
+        name: "logs/console.log".to_owned(),
+        content: console,
+    }];
+    entries.extend(
+        [
+            ("crash-report.txt", &artifacts.crash_report),
+            ("hs-err.log", &artifacts.jvm_fatal_error),
+            ("latest.log", &artifacts.latest_log),
+            ("debug.log", &artifacts.debug_log),
+        ]
+        .into_iter()
+        .filter_map(|(name, content)| {
+            Some(BundleEntry {
+                name: format!("logs/{name}"),
+                content: content.as_ref()?.clone(),
+            })
+        }),
+    );
+    entries
 }
 
-impl RunLogs {
-    fn read(artifacts: &RunArtifacts, notices: &mut Vec<String>) -> Self {
-        Self {
-            crash: read(artifacts.crash_report.as_deref(), read_report, notices),
-            fatal: read(artifacts.jvm_fatal_error.as_deref(), read_report, notices),
-            latest: read(artifacts.latest_log.as_deref(), read_tail, notices),
-            debug: read(artifacts.debug_log.as_deref(), read_tail, notices),
-        }
-    }
-
-    fn entries(self, artifacts: &RunArtifacts) -> Vec<BundleEntry> {
-        let console = artifacts
-            .console
-            .iter()
-            .map(|record| format!("[{:?}] {}\n", record.stream, record.text))
-            .collect();
-        let mut entries = vec![BundleEntry {
-            name: "logs/console.log".to_owned(),
-            content: console,
-        }];
-        entries.extend(
-            [
-                ("crash-report.txt", self.crash),
-                ("hs-err.log", self.fatal),
-                ("latest.log", self.latest),
-                ("debug.log", self.debug),
-            ]
-            .into_iter()
-            .filter_map(|(name, content)| {
-                Some(BundleEntry {
-                    name: format!("logs/{name}"),
-                    content: content?,
-                })
-            }),
-        );
-        entries
-    }
-}
-
-fn read(
-    path: Option<&Path>,
-    read_file: fn(&Path, usize) -> std::io::Result<String>,
+fn inventory(
+    job: &LaunchJob,
+    directory: &Path,
     notices: &mut Vec<String>,
-) -> Option<String> {
-    let path = path?;
-    match read_file(path, 8 * 1024 * 1024) {
-        Ok(text) => Some(text),
-        Err(error) => {
-            notices.push(format!("{}: {error}", path.display()));
-            None
-        }
-    }
-}
-
-fn inventory(directory: &Path, notices: &mut Vec<String>) -> (Vec<ModManifest>, String) {
+) -> (Vec<ModManifest>, String) {
     let resources =
         match axlauncher_state::profile::scan_kind(directory, axlauncher_domain::ResourceKind::Mod)
         {
@@ -161,20 +144,31 @@ fn inventory(directory: &Path, notices: &mut Vec<String>) -> (Vec<ModManifest>, 
                 return (Vec::new(), String::new());
             }
         };
-    let files = InstanceFiles::new(directory);
+    let files = DiagnosticDirectory::open(directory);
+    if let Err(error) = &files {
+        notices.push(error.to_string());
+    }
+    let cache = job
+        .diagnostic_cache()
+        .inspect_err(|error| notices.push(error.to_string()))
+        .ok()
+        .flatten();
     let mut mods = Vec::new();
     let mut inventory = String::new();
-    for resource in resources.into_iter().take(4096) {
-        let Some((manifests, sha1)) = read_mod(&files, &resource.relative_path, notices) else {
-            continue;
-        };
+    for resource in resources.into_iter().take(MAX_DIAGNOSTIC_MODS) {
         let enabled = resource.enabled.unwrap_or(true);
+        let manifests = files.as_ref().ok().map_or_else(Vec::new, |files| {
+            read_mod(files, &resource.relative_path, notices)
+        });
+        let sha1 = cache
+            .as_ref()
+            .and_then(|cache| cached_sha1(&resource, cache));
         append_mod(
             &mut inventory,
             &resource.relative_path,
             enabled,
             &manifests,
-            &sha1,
+            sha1.as_ref(),
         );
         if enabled {
             mods.extend(manifests);
@@ -183,16 +177,25 @@ fn inventory(directory: &Path, notices: &mut Vec<String>) -> (Vec<ModManifest>, 
     (mods, inventory)
 }
 
+fn cached_sha1(resource: &axlauncher_state::profile::Resource, cache: &Cache) -> Option<Sha1> {
+    let path = ContentPath::new(resource.relative_path.clone()).ok()?;
+    let modified = resource.modified.and_then(unix_nanos)?;
+    ScanFile::new(path, resource.size_bytes?, Some(modified), None).cached_hash(cache)
+}
+
 fn read_mod(
-    files: &InstanceFiles<'_>,
+    files: &DiagnosticDirectory,
     path: &str,
     notices: &mut Vec<String>,
-) -> Option<(Vec<ModManifest>, String)> {
-    match inspect_mod(files, path) {
-        Ok(result) => Some(result),
+) -> Vec<ModManifest> {
+    match files
+        .file(Path::new(path))
+        .and_then(axlauncher_mod_metadata::read_manifest)
+    {
+        Ok(result) => result,
         Err(error) => {
             notices.push(format!("{path}: {error}"));
-            None
+            Vec::new()
         }
     }
 }
@@ -202,7 +205,7 @@ fn append_mod(
     path: &str,
     enabled: bool,
     manifests: &[ModManifest],
-    sha1: &str,
+    sha1: Option<&Sha1>,
 ) {
     let identities = manifests
         .iter()
@@ -214,6 +217,7 @@ fn append_mod(
             )
         })
         .collect::<Vec<_>>();
+    let sha1 = sha1.map_or("unknown", Sha1::as_str);
     if let Err(error) = writeln!(
         inventory,
         "{path}\tenabled={enabled}\tsha1={sha1}\t{}",
@@ -221,26 +225,6 @@ fn append_mod(
     ) {
         tracing::warn!(%error, "could not format the diagnostic mod inventory");
     }
-}
-
-fn inspect_mod(
-    files: &InstanceFiles<'_>,
-    relative: &str,
-) -> std::io::Result<(Vec<ModManifest>, String)> {
-    let path = files.read(relative)?.ok_or(std::io::ErrorKind::NotFound)?;
-    let manifests =
-        axlauncher_mod_metadata::read_manifest(axlauncher_storage::open_for_read(&path)?)?;
-    let mut file = axlauncher_storage::open_for_read(&path)?;
-    let mut digest = FileDigest::default();
-    let mut buffer = [0; 64 * 1024];
-    loop {
-        let count = file.read(&mut buffer)?;
-        if count == 0 {
-            break;
-        }
-        digest.update(&buffer[..count]);
-    }
-    Ok((manifests, digest.finish().sha1))
 }
 
 fn environment(

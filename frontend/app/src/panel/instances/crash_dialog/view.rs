@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::{share, terminal_title_key};
-use crate::i18n::tr;
-use axlauncher_core::desktop::diagnostics::{self, RunReport};
+use crate::i18n::{interpolate, tr};
+use axlauncher_core::desktop::diagnostics::{self, Finding, RunReport};
 use axlauncher_core::desktop::launching::GameTermination;
 use axlauncher_ui::{
     App, AppContext, AsyncApp, DialogFooter, ElementId, InteractiveElement, Label,
@@ -21,7 +21,15 @@ pub(super) fn open(report: Arc<RunReport>, window: &mut Window, cx: &mut App) {
         let title = terminal_title(report.termination(), cx);
         let content = findings(&report, cx);
         let footer = crash_footer(Arc::clone(&report), handle, cx);
-        dialog.title(title).child(content).footer(footer)
+        dialog
+            .title(title)
+            .child(content)
+            .child(
+                secondary_button("crash-upload-history", false, cx)
+                    .label(tr(cx, "log-share.history"))
+                    .on_click(|_, window, cx| share::open_history(window, cx)),
+            )
+            .footer(footer)
     });
 }
 
@@ -147,32 +155,12 @@ fn notify_export_result(
 fn findings(report: &RunReport, cx: &App) -> impl axlauncher_ui::IntoElement {
     let mut content = v_flex().gap_2();
     if let Some(primary) = &report.analysis().primary {
-        content = content.child(finding_section(
-            primary.id,
-            primary.title_key,
-            primary.body_key,
-            &primary.actions,
-            primary.evidence.iter().map(|evidence| {
-                format!("{:?}:{}  {}", evidence.source, evidence.line, evidence.text)
-            }),
-            true,
-            cx,
-        ));
+        content = content.child(render_finding(primary, true, cx));
     } else {
         content = append_unrecognized(content, report, cx);
     }
     for finding in &report.analysis().secondary {
-        content = content.child(finding_section(
-            finding.id,
-            finding.title_key,
-            finding.body_key,
-            &finding.actions,
-            finding.evidence.iter().map(|evidence| {
-                format!("{:?}:{}  {}", evidence.source, evidence.line, evidence.text)
-            }),
-            false,
-            cx,
-        ));
+        content = content.child(render_finding(finding, false, cx));
     }
     content
         .children(diagnostic_lines(
@@ -181,6 +169,29 @@ fn findings(report: &RunReport, cx: &App) -> impl axlauncher_ui::IntoElement {
         ))
         .overflow_y_scrollbar()
         .max_h_96()
+}
+
+fn render_finding(finding: &Finding, primary: bool, cx: &App) -> impl axlauncher_ui::IntoElement {
+    let evidence = finding
+        .evidence
+        .iter()
+        .map(|item| format!("{:?}:{}  {}", item.source, item.line, item.text));
+    let mods = (!finding.mods.is_empty()).then(|| {
+        interpolate(
+            tr(cx, "crash.involved-mods"),
+            &[("mods", &<[_]>::join(&finding.mods, ", "))],
+        )
+    });
+    finding_section(
+        finding.id,
+        finding.title_key,
+        finding.body_key,
+        &finding.actions,
+        evidence,
+        primary,
+        cx,
+    )
+    .children(mods.map(|label| Label::new(label).id("crash-involved-mods").text_sm()))
 }
 
 fn append_unrecognized(

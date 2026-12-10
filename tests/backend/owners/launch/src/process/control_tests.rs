@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
-use axlauncher_spi::{GameSignal, GameTermination};
+use axlauncher_spi::game::{GameSignal, GameTermination};
 
-struct Spawned(mpsc::Sender<u32>);
-impl GameObserver for Spawned {
-    fn spawned(&self, pid: u32) {
-        self.0.send(pid).unwrap();
-    }
-    fn signal(&self, _signal: GameSignal) {}
+fn record_spawn(sent: mpsc::Sender<u32>) -> Arc<GameObserver> {
+    Arc::new(move |signal| {
+        if let GameSignal::Spawned(pid) = signal {
+            sent.send(pid).unwrap();
+        }
+    })
 }
 
 fn sleeping_command(directory: &std::path::Path) -> LaunchCommand {
@@ -27,12 +27,12 @@ fn a_user_stop_finishes_with_a_stopped_terminal() {
     let directory = TempDir::new();
     let (sent, spawned) = mpsc::channel();
     let mut launch = GameLaunch::new(sleeping_command(directory.path()));
-    launch.observer = Arc::new(Spawned(sent));
+    launch.observer = record_spawn(sent);
     let stop = launch.stop.clone();
     let future = run(launch);
     spawned.recv_timeout(Duration::from_secs(5)).unwrap();
     let started = Instant::now();
-    stop.request();
+    stop.store(true, std::sync::atomic::Ordering::Release);
     let run = block_on(future).unwrap();
     assert_eq!(run.termination, GameTermination::Stopped);
     assert!(started.elapsed() < Duration::from_secs(10));
@@ -79,4 +79,33 @@ fn inherited_console_pipes_have_a_bounded_drain() {
     let started = Instant::now();
     block_on(run(GameLaunch::new(command))).unwrap();
     assert!(started.elapsed() < Duration::from_secs(3));
+}
+
+#[test]
+fn a_stop_while_draining_an_exited_process_preserves_its_failure() {
+    use axlauncher_spi::game::StartupFailure;
+
+    let directory = TempDir::new();
+    let mut command = sleeping_command(directory.path());
+    #[cfg(windows)]
+    let script =
+        "echo Reloading ResourceManager & start /B cmd /C \"ping -n 4 127.0.0.1 >NUL\" & exit 7";
+    #[cfg(unix)]
+    let script = "echo Reloading ResourceManager; sleep 3 & exit 7";
+    command.args[1] = script.to_owned();
+    let (sent, spawned) = mpsc::channel();
+    let mut launch = GameLaunch::new(command);
+    launch.observer = record_spawn(sent);
+    let stop = launch.stop.clone();
+    let future = run(launch);
+    spawned.recv_timeout(Duration::from_secs(5)).unwrap();
+    std::thread::sleep(Duration::from_millis(750));
+    stop.store(true, std::sync::atomic::Ordering::Release);
+    let run = block_on(future).unwrap();
+    assert_eq!(run.exit.code, Some(7));
+    assert_eq!(
+        run.termination,
+        GameTermination::StartupFailed(StartupFailure::ExitedBeforeReady)
+    );
+    assert!(run.artifacts.is_some());
 }

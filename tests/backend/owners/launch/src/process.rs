@@ -52,8 +52,8 @@ fn a_successful_command_finishes() {
     let result = block_on(run(GameLaunch::new(exit_command(0, directory.path())))).unwrap();
     assert_eq!(
         result.termination,
-        axlauncher_spi::GameTermination::StartupFailed(
-            axlauncher_spi::StartupFailure::ExitedBeforeReady
+        axlauncher_spi::game::GameTermination::StartupFailed(
+            axlauncher_spi::game::StartupFailure::ExitedBeforeReady
         )
     );
 }

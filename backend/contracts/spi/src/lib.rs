@@ -103,10 +103,6 @@ impl std::fmt::Display for InstallError {
 impl std::error::Error for InstallError {}
 
 pub mod game;
-pub use game::{
-    CrashKind, ExitStatusFacts, GameLaunch, GameObserver, GameRun, GameSignal, GameTermination,
-    Launcher, StartupFailure, StopSignal,
-};
 
 /// Which of the platform's Java executables to run.
 ///
@@ -143,50 +139,6 @@ pub trait Java {
     /// Validates the requested installation for this mode and optional major.
     fn executable_at(&self, path: &Path, major: Option<u32>, mode: JavaMode) -> Option<PathBuf>;
 }
-
-#[derive(Clone, Default, PartialEq, Eq)]
-pub struct LaunchCommand {
-    pub program: String,
-    pub args: Vec<String>,
-    /// The directory the game's working files are resolved against.
-    pub working_directory: PathBuf,
-    /// Variables added to, or removed from, the inherited environment. A `None`
-    /// value removes the name.
-    pub environment: Vec<(String, Option<String>)>,
-}
-
-impl std::fmt::Debug for LaunchCommand {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("LaunchCommand")
-            .field("program", &self.program)
-            .field("argument_count", &self.args.len())
-            .field("working_directory", &self.working_directory)
-            .finish_non_exhaustive()
-    }
-}
-
-/// Why a launch did not reach a successful exit.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LaunchError {
-    /// The program could not be started, with the reason the platform gave.
-    NotFound(String),
-    /// The process ran, but its console output could not be fully captured.
-    ConsoleOutput(String),
-}
-
-impl std::fmt::Display for LaunchError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::NotFound(reason) => write!(formatter, "cannot start the program: {reason}"),
-            Self::ConsoleOutput(reason) => {
-                write!(formatter, "could not capture console output: {reason}")
-            }
-        }
-    }
-}
-
-impl std::error::Error for LaunchError {}
 
 /// Persists and loads application state.
 ///

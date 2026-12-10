@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use axlauncher_attributes::{compat, compat_scope};
 use axlauncher_network_spi::ServiceHost;
-use axlauncher_spi::LaunchCommand;
+use axlauncher_spi::game::LaunchCommand;
 use axlauncher_storage::{GameDir, GameLayout, VersionPath};
 
 use crate::arguments::{self, Values};

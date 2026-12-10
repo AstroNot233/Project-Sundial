@@ -51,7 +51,6 @@ pub struct Request<'a> {
     api_key: Option<&'a ApiKey>,
     minecraft_service: bool,
     delete: bool,
-    gzip: bool,
     timeout: Option<Duration>,
     response_limit: Option<usize>,
 }
@@ -66,7 +65,6 @@ impl<'a> Request<'a> {
             api_key: None,
             minecraft_service: false,
             delete: false,
-            gzip: false,
             timeout: None,
             response_limit: None,
         }
@@ -105,13 +103,6 @@ impl<'a> Request<'a> {
             Method::Get
         }
     }
-    pub fn with_gzip(mut self) -> Self {
-        self.gzip = true;
-        self
-    }
-    pub fn is_gzip(&self) -> bool {
-        self.gzip
-    }
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
         self.timeout = Some(timeout);
         self
@@ -127,9 +118,12 @@ impl<'a> Request<'a> {
         self.response_limit
     }
 
-    pub fn with_api_key(mut self, key: &'a ApiKey) -> Self {
-        self.api_key = Some(key);
-        self
+    /// A keyed request carries its credential exclusively in an HTTP header.
+    pub fn keyed(url: &'a str, user_agent: &'a str, key: &'a ApiKey) -> Self {
+        Self {
+            api_key: Some(key),
+            ..Self::new(url, user_agent)
+        }
     }
 
     pub fn api_key(&self) -> Option<&'a ApiKey> {
@@ -155,6 +149,7 @@ impl<'a> Request<'a> {
 pub enum Body {
     Form(String),
     Json(String),
+    GzipJson(String),
 }
 
 /// A bounded response whose body may contain credentials.

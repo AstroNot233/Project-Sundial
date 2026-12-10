@@ -142,6 +142,11 @@ pub enum ManagedFile<'name> {
 }
 
 impl ManagedFile<'_> {
+    /// Resolves the managed location relative to its owning directory.
+    pub fn relative_path(self) -> PathBuf {
+        self.path(Path::new(""))
+    }
+
     pub fn path(self, directory: &Path) -> PathBuf {
         match self {
             Self::SettingsQuarantine(0) => directory.join("settings.json.invalid"),

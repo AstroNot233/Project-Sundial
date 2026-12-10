@@ -4,7 +4,7 @@
 use std::{fs, path::Path};
 
 use axlauncher_crash_analysis::{AnalysisInput, analyze};
-use axlauncher_spi::{CrashKind, ExitStatusFacts, GameTermination};
+use axlauncher_spi::game::{CrashKind, ExitStatusFacts, GameTermination};
 use serde::Deserialize;
 
 #[derive(Deserialize)]

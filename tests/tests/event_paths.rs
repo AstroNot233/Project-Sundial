@@ -247,7 +247,7 @@ fn terminal_reliability_and_progress_coalescing_are_documented() {
         "Progress observations are sampled at most once per 250 ms per attempt",
         "Repeating progress and snapshot notifications use a latest-value mailbox",
         "Ordered committed state keeps its bounded channel",
-        "is exactly one of `Exited`, `Stopped`, `StartupFailed`, `Crashed`, `Failed` or",
+        "exactly one terminal outcome for every attempt",
         "dispatch diagnostics, reap worker processes, flush and join the file sink, then release storage",
         "Workers never publish desktop events",
     ] {

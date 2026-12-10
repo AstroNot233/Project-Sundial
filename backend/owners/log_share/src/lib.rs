@@ -125,7 +125,7 @@ fn request_for<'a>(
     .with_timeout(Duration::from_secs(30))
     .with_response_limit(8 * 1024 * 1024);
     if let Some(body) = body {
-        request = request.with_body(Body::Json(body.to_owned())).with_gzip();
+        request = request.with_body(Body::GzipJson(body.to_owned()));
     }
     if let Some(token) = token {
         request = request.with_bearer(&token.0);

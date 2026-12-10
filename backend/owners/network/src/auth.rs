@@ -58,7 +58,6 @@ impl AuthHttp {
         } else {
             MAX_BODY_BYTES
         });
-        let gzip = request.is_gzip();
         let method = match request.method() {
             Method::Get => reqwest::Method::GET,
             Method::Post => reqwest::Method::POST,
@@ -71,12 +70,7 @@ impl AuthHttp {
         let user_agent = request.user_agent;
         let bearer = request.bearer;
         if let Some(body) = request.into_body() {
-            let (content_type, text) = match body {
-                Body::Form(text) => ("application/x-www-form-urlencoded", text),
-                Body::Json(text) => ("application/json", text),
-            };
-            builder = builder.header(CONTENT_TYPE, content_type);
-            builder = attach_body(builder, gzip, text)?;
+            builder = attach_body(builder, body)?;
         }
         let builder = builder
             .header(ACCEPT, "application/json")
@@ -128,15 +122,18 @@ impl AuthHttp {
 
 fn attach_body(
     builder: reqwest::RequestBuilder,
-    gzip: bool,
-    text: String,
+    body: Body,
 ) -> Result<reqwest::RequestBuilder, TransportError> {
-    if gzip {
-        return Ok(builder
+    Ok(match body {
+        Body::Form(text) => builder
+            .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(text),
+        Body::Json(text) => builder.header(CONTENT_TYPE, "application/json").body(text),
+        Body::GzipJson(text) => builder
+            .header(CONTENT_TYPE, "application/json")
             .header("Content-Encoding", "gzip")
-            .body(gzip_body(text.as_bytes())?));
-    }
-    Ok(builder.body(text))
+            .body(gzip_body(text.as_bytes())?),
+    })
 }
 
 fn gzip_body(body: &[u8]) -> Result<Vec<u8>, TransportError> {

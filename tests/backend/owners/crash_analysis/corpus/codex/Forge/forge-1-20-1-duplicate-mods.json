@@ -12,7 +12,7 @@
             "lines": [
                 {
                     "number": 1,
-                    "content": "[14Apr2025 11:43:03.532] [main\/INFO] [cpw.mods.modlauncher.Launcher\/MODLAUNCHER]: ModLauncher running: args [--username, NutellaGolem, --version, 1.20.1, --gameDir, \/home\/julian\/.local\/share\/PrismLauncher\/instances\/Duplicate Mods Test\/minecraft, --assetsDir, \/home\/julian\/.local\/share\/PrismLauncher\/assets, --assetIndex, 5, --uuid, abcd9e565ac2490c8bc96c1cad18f506, --accessToken, \u2744\u2744\u2744\u2744\u2744\u2744\u2744\u2744, --userType, msa, --versionType, release, --launchTarget, forgeclient, --fml.forgeVersion, 47.4.0, --fml.mcVersion, 1.20.1, --fml.forgeGroup, net.minecraftforge, --fml.mcpVersion, 20230612.114412, --width, 854, --height, 480]"
+                    "content": "[14Apr2025 11:43:03.532] [main\/INFO] [cpw.mods.modlauncher.Launcher\/MODLAUNCHER]: ModLauncher running: args [--username, <redacted>, --version, 1.20.1, --gameDir, \/fixture\/instance, --assetsDir, \/fixture\/assets, --assetIndex, 5, --uuid, <redacted>, --accessToken, <redacted>, --userType, msa, --versionType, release, --launchTarget, forgeclient, --fml.forgeVersion, 47.4.0, --fml.mcVersion, 1.20.1, --fml.forgeGroup, net.minecraftforge, --fml.mcpVersion, 20230612.114412, --width, 854, --height, 480]"
                 }
             ]
         },
@@ -34,7 +34,7 @@
             "lines": [
                 {
                     "number": 3,
-                    "content": "[14Apr2025 11:43:03.602] [main\/WARN] [net.minecraftforge.fml.loading.FMLConfig\/CORE]: Configuration file \/home\/julian\/.local\/share\/PrismLauncher\/instances\/Duplicate Mods Test\/minecraft\/config\/fml.toml is not correct. Correcting"
+                    "content": "[14Apr2025 11:43:03.602] [main\/WARN] [net.minecraftforge.fml.loading.FMLConfig\/CORE]: Configuration file \/fixture\/instance"
                 }
             ]
         },
@@ -165,7 +165,7 @@
             "lines": [
                 {
                     "number": 20,
-                    "content": "[14Apr2025 11:43:03.923] [main\/INFO] [mixin\/]: SpongePowered MIXIN Subsystem Version=0.8.5 Source=union:\/home\/julian\/.local\/share\/PrismLauncher\/libraries\/org\/spongepowered\/mixin\/0.8.5\/mixin-0.8.5.jar%23140!\/ Service=ModLauncher Env=CLIENT"
+                    "content": "[14Apr2025 11:43:03.923] [main\/INFO] [mixin\/]: SpongePowered MIXIN Subsystem Version=0.8.5 Source=union:\/fixture\/instance!\/ Service=ModLauncher Env=CLIENT"
                 }
             ]
         },
@@ -187,7 +187,7 @@
             "lines": [
                 {
                     "number": 22,
-                    "content": "[14Apr2025 11:43:04.095] [main\/WARN] [net.minecraftforge.fml.loading.moddiscovery.ModFileParser\/LOADING]: Mod file \/home\/julian\/.local\/share\/PrismLauncher\/libraries\/net\/minecraftforge\/fmlcore\/1.20.1-47.4.0\/fmlcore-1.20.1-47.4.0.jar is missing mods.toml file"
+                    "content": "[14Apr2025 11:43:04.095] [main\/WARN] [net.minecraftforge.fml.loading.moddiscovery.ModFileParser\/LOADING]: Mod file \/fixture\/instance"
                 }
             ]
         },
@@ -198,7 +198,7 @@
             "lines": [
                 {
                     "number": 23,
-                    "content": "[14Apr2025 11:43:04.096] [main\/WARN] [net.minecraftforge.fml.loading.moddiscovery.ModFileParser\/LOADING]: Mod file \/home\/julian\/.local\/share\/PrismLauncher\/libraries\/net\/minecraftforge\/javafmllanguage\/1.20.1-47.4.0\/javafmllanguage-1.20.1-47.4.0.jar is missing mods.toml file"
+                    "content": "[14Apr2025 11:43:04.096] [main\/WARN] [net.minecraftforge.fml.loading.moddiscovery.ModFileParser\/LOADING]: Mod file \/fixture\/instance"
                 }
             ]
         },
@@ -209,7 +209,7 @@
             "lines": [
                 {
                     "number": 24,
-                    "content": "[14Apr2025 11:43:04.097] [main\/WARN] [net.minecraftforge.fml.loading.moddiscovery.ModFileParser\/LOADING]: Mod file \/home\/julian\/.local\/share\/PrismLauncher\/libraries\/net\/minecraftforge\/lowcodelanguage\/1.20.1-47.4.0\/lowcodelanguage-1.20.1-47.4.0.jar is missing mods.toml file"
+                    "content": "[14Apr2025 11:43:04.097] [main\/WARN] [net.minecraftforge.fml.loading.moddiscovery.ModFileParser\/LOADING]: Mod file \/fixture\/instance"
                 }
             ]
         },
@@ -220,7 +220,7 @@
             "lines": [
                 {
                     "number": 25,
-                    "content": "[14Apr2025 11:43:04.098] [main\/WARN] [net.minecraftforge.fml.loading.moddiscovery.ModFileParser\/LOADING]: Mod file \/home\/julian\/.local\/share\/PrismLauncher\/libraries\/net\/minecraftforge\/mclanguage\/1.20.1-47.4.0\/mclanguage-1.20.1-47.4.0.jar is missing mods.toml file"
+                    "content": "[14Apr2025 11:43:04.098] [main\/WARN] [net.minecraftforge.fml.loading.moddiscovery.ModFileParser\/LOADING]: Mod file \/fixture\/instance"
                 }
             ]
         },
@@ -431,7 +431,7 @@
                     "lines": [
                         {
                             "number": 1,
-                            "content": "[14Apr2025 11:43:03.532] [main\/INFO] [cpw.mods.modlauncher.Launcher\/MODLAUNCHER]: ModLauncher running: args [--username, NutellaGolem, --version, 1.20.1, --gameDir, \/home\/julian\/.local\/share\/PrismLauncher\/instances\/Duplicate Mods Test\/minecraft, --assetsDir, \/home\/julian\/.local\/share\/PrismLauncher\/assets, --assetIndex, 5, --uuid, abcd9e565ac2490c8bc96c1cad18f506, --accessToken, \u2744\u2744\u2744\u2744\u2744\u2744\u2744\u2744, --userType, msa, --versionType, release, --launchTarget, forgeclient, --fml.forgeVersion, 47.4.0, --fml.mcVersion, 1.20.1, --fml.forgeGroup, net.minecraftforge, --fml.mcpVersion, 20230612.114412, --width, 854, --height, 480]"
+                            "content": "[14Apr2025 11:43:03.532] [main\/INFO] [cpw.mods.modlauncher.Launcher\/MODLAUNCHER]: ModLauncher running: args [--username, <redacted>, --version, 1.20.1, --gameDir, \/fixture\/instance, --assetsDir, \/fixture\/assets, --assetIndex, 5, --uuid, <redacted>, --accessToken, <redacted>, --userType, msa, --versionType, release, --launchTarget, forgeclient, --fml.forgeVersion, 47.4.0, --fml.mcVersion, 1.20.1, --fml.forgeGroup, net.minecraftforge, --fml.mcpVersion, 20230612.114412, --width, 854, --height, 480]"
                         }
                     ]
                 },
@@ -448,7 +448,7 @@
                     "lines": [
                         {
                             "number": 1,
-                            "content": "[14Apr2025 11:43:03.532] [main\/INFO] [cpw.mods.modlauncher.Launcher\/MODLAUNCHER]: ModLauncher running: args [--username, NutellaGolem, --version, 1.20.1, --gameDir, \/home\/julian\/.local\/share\/PrismLauncher\/instances\/Duplicate Mods Test\/minecraft, --assetsDir, \/home\/julian\/.local\/share\/PrismLauncher\/assets, --assetIndex, 5, --uuid, abcd9e565ac2490c8bc96c1cad18f506, --accessToken, \u2744\u2744\u2744\u2744\u2744\u2744\u2744\u2744, --userType, msa, --versionType, release, --launchTarget, forgeclient, --fml.forgeVersion, 47.4.0, --fml.mcVersion, 1.20.1, --fml.forgeGroup, net.minecraftforge, --fml.mcpVersion, 20230612.114412, --width, 854, --height, 480]"
+                            "content": "[14Apr2025 11:43:03.532] [main\/INFO] [cpw.mods.modlauncher.Launcher\/MODLAUNCHER]: ModLauncher running: args [--username, <redacted>, --version, 1.20.1, --gameDir, \/fixture\/instance, --assetsDir, \/fixture\/assets, --assetIndex, 5, --uuid, <redacted>, --accessToken, <redacted>, --userType, msa, --versionType, release, --launchTarget, forgeclient, --fml.forgeVersion, 47.4.0, --fml.mcVersion, 1.20.1, --fml.forgeGroup, net.minecraftforge, --fml.mcpVersion, 20230612.114412, --width, 854, --height, 480]"
                         }
                     ]
                 },

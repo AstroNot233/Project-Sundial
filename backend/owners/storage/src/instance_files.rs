@@ -1,9 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use cap_fs_ext::{DirExt, FollowSymlinks, MetadataExt, OpenOptionsFollowExt};
+use cap_std::fs::{Dir, OpenOptions};
+
 use std::{
+    ffi::OsString,
     fs, io,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 use crate::{AtomicFile, ManagedFile, is_real_directory, move_file};
@@ -235,6 +239,77 @@ fn optional_file(path: &Path) -> io::Result<bool> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(error),
     }
+}
+
+/// Pins a diagnostic directory and opens only singly linked regular files below it.
+pub struct DiagnosticDirectory(Dir);
+
+impl DiagnosticDirectory {
+    pub fn open(path: &Path) -> io::Result<Self> {
+        let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+        let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+        let parent = Dir::open_ambient_dir(parent, cap_std::ambient_authority())?;
+        open_diagnostic_directory(&parent, name).map(Self)
+    }
+
+    pub fn directory(&self, path: &Path) -> io::Result<Self> {
+        if !path
+            .components()
+            .all(|component| matches!(component, Component::Normal(_)))
+        {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let mut directory = self.0.try_clone()?;
+        for component in path.components() {
+            directory = open_diagnostic_directory(&directory, component.as_os_str())?;
+        }
+        Ok(Self(directory))
+    }
+
+    pub fn names(&self) -> io::Result<impl Iterator<Item = io::Result<OsString>>> {
+        Ok(self
+            .0
+            .entries()?
+            .map(|entry| entry.map(|entry| entry.file_name())))
+    }
+
+    pub fn file(&self, path: &Path) -> io::Result<fs::File> {
+        let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+        let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+        if cfg!(windows) && name.as_encoded_bytes().contains(&b':') {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let directory = self.directory(parent)?;
+        let mut options = OpenOptions::new();
+        options.read(true).follow(FollowSymlinks::No);
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            use cap_std::fs::OpenOptionsExt;
+            options.custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32);
+        }
+        let file = directory.0.open_with(name, &options)?;
+        let metadata = file.metadata()?;
+        if !metadata.is_file() || metadata.nlink() != 1 {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let file = file.into_std();
+        if axlauncher_storage_layout::portable::is_reparse_point(&file.metadata()?) {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        Ok(file)
+    }
+}
+
+fn open_diagnostic_directory(parent: &Dir, name: &std::ffi::OsStr) -> io::Result<Dir> {
+    let directory = parent.open_dir_nofollow(name)?;
+    #[cfg(windows)]
+    {
+        let metadata = directory.try_clone()?.into_std_file().metadata()?;
+        if axlauncher_storage_layout::portable::is_reparse_point(&metadata) {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+    }
+    Ok(directory)
 }
 
 #[cfg(test)]

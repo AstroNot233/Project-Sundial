@@ -1,26 +1,68 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use axlauncher_spi::GameTermination;
-use axlauncher_spi::LaunchCommand;
+use axlauncher_spi::game::GameTermination;
 use axlauncher_spi::game::{ConsoleRecord, RunArtifacts};
-use axlauncher_storage::{AtomicFile, GameDir, ManagedFile};
+use axlauncher_storage::{AtomicFile, DiagnosticDirectory, GameDir, ManagedFile};
 use std::{
     collections::VecDeque,
-    fs,
+    fs::File,
     io::{self, Read, Seek, SeekFrom, Write},
-    path::{Path, PathBuf},
+    path::Path,
     time::SystemTime,
 };
 
+const MAX_LOG_BYTES: u64 = 8 * 1024 * 1024;
+
+pub(crate) struct ArtifactReader<'a> {
+    path: &'a Path,
+    directory: DiagnosticDirectory,
+}
+
+impl<'a> ArtifactReader<'a> {
+    pub(crate) fn open(path: &'a Path) -> io::Result<Self> {
+        Ok(Self {
+            path,
+            directory: DiagnosticDirectory::open(path)?,
+        })
+    }
+
+    fn crash_report(&self, marker: Option<&Path>, started: SystemTime) -> Option<File> {
+        let relative = ManagedFile::InstanceCrashReports.relative_path();
+        let reports = self.directory.directory(&relative).ok()?;
+        if let Some(path) = marker {
+            let path = path.strip_prefix(self.path).unwrap_or(path);
+            let path = path.strip_prefix(relative).ok()?;
+            return current_file(&reports, path, started).map(|(_, file)| file);
+        }
+        reports
+            .names()
+            .ok()?
+            .filter_map(Result::ok)
+            .filter_map(|name| current_file(&reports, Path::new(&name), started))
+            .max_by_key(|(modified, _)| *modified)
+            .map(|(_, file)| file)
+    }
+
+    fn managed_log(
+        &self,
+        kind: ManagedFile<'_>,
+        started: SystemTime,
+        tail: bool,
+    ) -> Option<String> {
+        let path = kind.relative_path();
+        let (_, file) = current_file(&self.directory, &path, started)?;
+        read_log(file, tail)
+    }
+}
+
 pub(crate) fn collect(
-    command: &LaunchCommand,
+    reader: Option<&ArtifactReader<'_>>,
     pid: u32,
     started: SystemTime,
     termination: GameTermination,
     console: &mut VecDeque<ConsoleRecord>,
     report: Option<&Path>,
-    console_log: &Path,
 ) -> Option<RunArtifacts> {
     if !matches!(
         termination,
@@ -28,75 +70,49 @@ pub(crate) fn collect(
     ) {
         return None;
     }
-    let root = &command.working_directory;
-    let crash_report = crash_report(root, report, started);
     Some(RunArtifacts {
         console: console.drain(..).collect(),
-        crash_report,
-        jvm_fatal_error: current_file(
-            root,
-            &ManagedFile::JvmFatalErrorLog { pid }.path(root),
-            started,
-        ),
-        latest_log: current_file(root, &ManagedFile::InstanceLatestLog.path(root), started),
-        debug_log: current_file(root, &ManagedFile::InstanceDebugLog.path(root), started),
-        console_log: console_log.to_path_buf(),
-        pid,
+        crash_report: reader
+            .and_then(|reader| reader.crash_report(report, started))
+            .and_then(|file| read_log(file, false)),
+        jvm_fatal_error: reader.and_then(|reader| {
+            reader.managed_log(ManagedFile::JvmFatalErrorLog { pid }, started, false)
+        }),
+        latest_log: reader
+            .and_then(|reader| reader.managed_log(ManagedFile::InstanceLatestLog, started, true)),
+        debug_log: reader
+            .and_then(|reader| reader.managed_log(ManagedFile::InstanceDebugLog, started, true)),
         started,
     })
 }
 
-fn crash_report(root: &Path, marker: Option<&Path>, started: SystemTime) -> Option<PathBuf> {
-    let reports = ManagedFile::InstanceCrashReports
-        .path(root)
-        .canonicalize()
+fn current_file(
+    directory: &DiagnosticDirectory,
+    path: &Path,
+    started: SystemTime,
+) -> Option<(SystemTime, File)> {
+    let file = directory.file(path).ok()?;
+    let modified = file
+        .metadata()
+        .and_then(|metadata| metadata.modified())
         .ok()?;
-    if !reports.starts_with(root.canonicalize().ok()?) {
-        return None;
+    (modified >= started).then_some((modified, file))
+}
+
+fn read_log(mut file: File, tail: bool) -> Option<String> {
+    if tail {
+        let length = file.metadata().ok()?.len();
+        file.seek(SeekFrom::Start(length.saturating_sub(MAX_LOG_BYTES)))
+            .ok()?;
     }
-    match marker {
-        Some(path) => current_file(&reports, &root.join(path), started),
-        None => newest_report(&reports, started),
+    let mut bytes = Vec::new();
+    match file.take(MAX_LOG_BYTES).read_to_end(&mut bytes) {
+        Ok(_) => Some(String::from_utf8_lossy(&bytes).into_owned()),
+        Err(error) => {
+            tracing::warn!(%error, "Could not read a selected diagnostic log");
+            None
+        }
     }
-}
-
-fn current_file(root: &Path, path: &Path, started: SystemTime) -> Option<PathBuf> {
-    let root = root.canonicalize().ok()?;
-    let path = path.canonicalize().ok()?;
-    let metadata = path.metadata().ok()?;
-    (path.starts_with(root) && metadata.is_file() && metadata.modified().ok()? >= started)
-        .then_some(path)
-}
-
-fn newest_report(directory: &Path, started: SystemTime) -> Option<PathBuf> {
-    fs::read_dir(directory)
-        .ok()?
-        .filter_map(Result::ok)
-        .filter_map(|entry| current_file(directory, &entry.path(), started))
-        .max_by_key(|path| {
-            path.metadata()
-                .and_then(|metadata| metadata.modified())
-                .ok()
-        })
-}
-
-/// A byte-bounded tail from a run-selected artifact.
-pub fn read_tail(path: &Path, limit: usize) -> io::Result<String> {
-    let mut file = fs::File::open(path)?;
-    let length = file.metadata()?.len();
-    file.seek(SeekFrom::Start(length.saturating_sub(limit as u64)))?;
-    let mut bytes = Vec::new();
-    file.take(limit as u64).read_to_end(&mut bytes)?;
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
-}
-
-/// Reads the header and exception of a run-selected report within the byte limit.
-pub fn read_report(path: &Path, limit: usize) -> io::Result<String> {
-    let mut bytes = Vec::new();
-    fs::File::open(path)?
-        .take(limit as u64)
-        .read_to_end(&mut bytes)?;
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 pub struct BundleEntry {

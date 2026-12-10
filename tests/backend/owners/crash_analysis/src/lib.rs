@@ -3,7 +3,7 @@
 
 use super::*;
 use axlauncher_spi::game::{ConsoleRecord, Stream};
-use axlauncher_spi::{CrashKind, ExitStatusFacts, GameTermination};
+use axlauncher_spi::game::{CrashKind, ExitStatusFacts, GameTermination};
 
 fn input(report: Option<&str>) -> AnalysisInput<'_> {
     AnalysisInput {
@@ -71,6 +71,59 @@ fn incidental_errors_do_not_become_a_primary_cause() {
 }
 
 #[test]
+fn hotspot_heap_reservation_on_stdout_is_startup_evidence() {
+    let console = [ConsoleRecord {
+        stream: Stream::Stdout,
+        level: None,
+        logger: None,
+        thread: None,
+        text: "Could not reserve enough space for 137438953472 KB object heap".to_owned(),
+    }];
+    let mut run = input(None);
+    run.ready = false;
+    run.console = &console;
+    assert_eq!(analyze(&run).primary.unwrap().id, "heap-reservation");
+    run.ready = true;
+    assert!(analyze(&run).primary.is_none());
+}
+
+#[test]
+fn fabric_dependency_messages_attribute_parenthesized_mod_ids() {
+    use axlauncher_mod_metadata::{Loader, ModManifest};
+
+    let text = "---- Minecraft Crash Report ----\nDescription: Initializing game\nnet.fabricmc.loader.impl.FormattedException: Incompatible mods found! Mod 'Indium' (indium) requires version 0.5 of mod 'Sodium' (sodium)";
+    let mut run = input(Some(text));
+    let mods = ["indium", "sodium", "ium"].map(|name| ModManifest {
+        loader: Loader::Fabric,
+        id: name.to_owned(),
+        version: None,
+        name: None,
+        mixin_configs: Vec::new(),
+    });
+    run.mods = &mods;
+    assert_eq!(analyze(&run).primary.unwrap().mods, ["indium", "sodium"]);
+}
+
+#[test]
+fn windows_root_spellings_and_standalone_usernames_are_redacted() {
+    let redactor = Redactor::new()
+        .unwrap()
+        .with_user(Some("root"))
+        .unwrap()
+        .with_paths([
+            (std::path::Path::new(r"D:\Games\My Instance"), "[instance]"),
+            (std::path::Path::new(r"D:\Games"), "[game-root]"),
+        ])
+        .unwrap();
+    let (text, counts) =
+        redactor.redact(r"\\?\d:\games\My Instance\logs D:/Games/assets ROOT rootdir");
+    assert_eq!(text, r"[instance]\logs [game-root]/assets [user] rootdir");
+    assert_eq!(counts.user_paths, 3);
+    let short = Redactor::new().unwrap().with_user(Some("a")).unwrap();
+    assert_eq!(short.redact("Java was a game").0, "Java was a game");
+}
+
+#[test]
 fn redaction_covers_identity_tokens_paths_and_addresses_without_mangling_versions() {
     let redactor = Redactor::new()
         .unwrap()
@@ -80,7 +133,7 @@ fn redaction_covers_identity_tokens_paths_and_addresses_without_mangling_version
             Some("1234567890"),
         )
         .unwrap()
-        .with_home(Some("C:\\Users\\Alice"))
+        .with_paths([(std::path::Path::new("C:\\Users\\Alice"), "[home]")])
         .unwrap()
         .with_secrets(vec!["top-secret".to_owned()]);
     let original = "PlayerName 01234567-89ab-cdef-0123-456789abcdef 1234567890 --accessToken token-value C:\\Users\\Alice\\.minecraft /home/bob/game 192.168.1.12 2001:db8::1 top-secret version 1.20.1.3 127.0.0.1 0.0.0.0 1.2.3.4.5";

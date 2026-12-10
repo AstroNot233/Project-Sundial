@@ -9,7 +9,8 @@
 
 use std::path::{Path, PathBuf};
 
-use axlauncher_spi::{Java, JavaMode, LaunchCommand, LaunchError, Launcher};
+use axlauncher_spi::game::{LaunchCommand, LaunchError, Launcher};
+use axlauncher_spi::{Java, JavaMode};
 use axlauncher_storage::{GameDir, GameLayout, ManagedFile};
 
 use crate::HeapPolicy;
@@ -60,7 +61,7 @@ pub struct LaunchOutcome {
     pub command: LaunchCommand,
     /// How many native files were unpacked.
     pub natives: usize,
-    pub run: axlauncher_spi::GameRun,
+    pub run: axlauncher_spi::game::GameRun,
 }
 
 /// A resolved version with the parent declared by its source and matching Java.
@@ -214,16 +215,10 @@ pub async fn launch_with_session(
         launcher,
         request,
         session,
-        std::sync::Arc::new(Silent),
-        axlauncher_spi::StopSignal::default(),
+        std::sync::Arc::new(|_| {}),
+        axlauncher_spi::game::StopSignal::default(),
     )
     .await
-}
-
-struct Silent;
-impl axlauncher_spi::GameObserver for Silent {
-    fn spawned(&self, _pid: u32) {}
-    fn signal(&self, _signal: axlauncher_spi::GameSignal) {}
 }
 
 pub async fn launch_observed(
@@ -231,8 +226,8 @@ pub async fn launch_observed(
     launcher: &impl Launcher,
     request: LaunchRequest,
     session: &Session,
-    observer: std::sync::Arc<dyn axlauncher_spi::GameObserver>,
-    stop: axlauncher_spi::StopSignal,
+    observer: std::sync::Arc<axlauncher_spi::game::GameObserver>,
+    stop: axlauncher_spi::game::StopSignal,
 ) -> Result<LaunchOutcome, FlowError> {
     let target = Target::host();
     let (version, _) = load_version(&request)?;
@@ -242,7 +237,7 @@ pub async fn launch_observed(
     prepare_game_language(&request, &version)?;
 
     let run = launcher
-        .launch(axlauncher_spi::GameLaunch {
+        .launch(axlauncher_spi::game::GameLaunch {
             command: command.clone(),
             console_secret: session.console_secret(),
             observer,

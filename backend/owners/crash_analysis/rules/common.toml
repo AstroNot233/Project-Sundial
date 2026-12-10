@@ -16,7 +16,7 @@ source = "pcl-ce"
 
 [[rule]]
 id = "heap-reservation"
-scopes = ["jvm-stderr"]
+scopes = ["jvm-stderr", "jvm-initialization"]
 pattern = "Could not reserve enough space|Invalid maximum heap size|maximum heap size is too large"
 priority = 85
 confidence = "high"
