@@ -53,6 +53,7 @@ pub use super::instance_selection::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InstanceChange {
     Created(InstanceCreation),
+    Installed,
     Upgraded,
     Renamed {
         display_name_changed: bool,
@@ -417,6 +418,7 @@ fn record_storage_write(events: &DesktopEvents, started: Instant, success: bool)
 const fn change_kind(change: InstanceChange) -> &'static str {
     match change {
         InstanceChange::Created(_) => "created",
+        InstanceChange::Installed => "installed",
         InstanceChange::Upgraded => "upgraded",
         InstanceChange::Renamed { .. } => "renamed",
         InstanceChange::HeapChanged(_) => "heap",

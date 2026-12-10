@@ -209,7 +209,8 @@ impl RootView {
         };
         let next = self.selected_instance_id();
         let applied = selection.is_some_and(|slot| slot.applied(old, next, origin));
-        if !applied
+        if matches!(commit.change(), InstanceChange::Installed)
+            || !applied
             || self
                 .instances
                 .selected()

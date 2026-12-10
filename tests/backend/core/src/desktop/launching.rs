@@ -187,37 +187,9 @@ fn a_converted_profile_keeps_its_isolated_runtime_after_publication() {
         std::fs::read(job.game_root().join("kept")).unwrap(),
         b"converted files"
     );
-    assert!(super::super::installation::install_key(entry.profile.game().unwrap()).is_none());
-}
-
-#[test]
-fn a_profile_without_game_files_needs_install_and_starts_nothing() {
-    let root = tempfile::tempdir().unwrap();
-    let data = DataDir::isolated(root.path()).unwrap();
-    let game = Game::new("1.21.11");
-    let profiles = data.path(DataPath::Profiles);
-    profile::create(profiles, "Fixture", game).unwrap();
-    let discovered = profile::discover(profiles);
-    let job = launch_profile(&data, &discovered.instances[0], "Player".into(), None)
-        .expect("vanilla profile has a version");
-    assert_eq!(job.game_root(), data.game().root());
-    assert_eq!(job.version_id(), "1.21.11");
-    assert!(job.instance_directory().starts_with(profiles));
-
-    let lifecycle = DesktopLifecycle::start().unwrap();
-    let events = lifecycle.events();
-    let directory = job.instance_directory().to_path_buf();
-    let attempt = job.begin(&events).unwrap();
-    assert!(events.content_tasks().is_running(&directory));
-    let failure = attempt
-        .run(
-            Player::Offline(Session::offline("Player")),
-            SettingsSnapshot::download_options(None),
-        )
-        .unwrap_err();
-    assert!(!events.content_tasks().is_running(&directory));
     assert!(
-        matches!(failure, LaunchFailure::NeedsInstall(reason) if reason.starts_with("Install game files to continue."))
+        super::super::installation::InstallTarget::for_game(entry.profile.game().unwrap())
+            .is_none()
     );
 }
 
@@ -248,7 +220,7 @@ fn cancelling_before_the_child_starts_keeps_one_canceled_terminal() {
     let job = java_profile_job(&data);
     let lifecycle = DesktopLifecycle::start().unwrap();
     let events = lifecycle.events();
-    let attempt = job.begin(&events).unwrap();
+    let attempt = LaunchAttempt::begin(job, &events).unwrap();
     let (sent, received) = mpsc::channel();
     let _terminal = events
         .register(
@@ -476,3 +448,6 @@ fn assert_selected_java(job: &LaunchJob, expected: &Path) {
     let command = job.preview(&Session::offline("Player")).unwrap();
     assert_eq!(Path::new(&command.program), executable);
 }
+
+#[path = "launching/installation.rs"]
+mod installation;

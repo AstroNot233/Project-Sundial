@@ -4,7 +4,7 @@ use axlauncher_core::desktop::{
     events::{DesktopEvents, DesktopLifecycle},
     instance_settings::{self, EditCancellation, EditError, InstanceTarget},
     java,
-    launching::{LaunchEvent, LaunchFailure, LaunchJob, LaunchState, Player},
+    launching::{LaunchAttempt, LaunchEvent, LaunchFailure, LaunchJob, LaunchState, Player},
     settings::SettingsClient,
 };
 use axlauncher_domain::memory::{MaximumHeap, MemoryAllocation};
@@ -421,7 +421,7 @@ fn assert_launch_starts(job: LaunchJob, session: Session, events: &DesktopEvents
         }
     }
 
-    let attempt = job.begin(events).unwrap();
+    let attempt = LaunchAttempt::begin(job, events).unwrap();
     let (sent, received) = std::sync::mpsc::channel();
     let _running = events
         .register(

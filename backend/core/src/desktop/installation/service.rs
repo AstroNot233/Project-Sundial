@@ -33,6 +33,7 @@ mod observe;
 mod preparation;
 mod stages;
 mod upgrade;
+mod workspace;
 
 use super::downloads::{DownloadTaskKind, StageKind, TaskOutcome, TaskOwner, TaskStages};
 pub(super) use stages::GAME_STAGES;
@@ -56,13 +57,6 @@ impl InstallTarget {
 
     pub fn for_profile(instance: &Instance) -> Option<Self> {
         instance.profile()?.map_game(Self::for_game).flatten()
-    }
-
-    pub fn profile_version_recorded(instance: &Instance) -> bool {
-        instance
-            .profile()
-            .and_then(|profile| profile.map_game(|game| game.version_id.is_some()))
-            .unwrap_or_default()
     }
 
     pub fn for_instance(instance: &Instance) -> Option<Self> {
@@ -104,11 +98,6 @@ impl InstallTarget {
     }
 }
 
-/// An install slot for the front end, if the profile is installable.
-pub fn install_key(game: &Game) -> Option<String> {
-    Some(InstallTarget::for_game(game)?.key())
-}
-
 /// A desktop install attempt with the current paths and download policy.
 pub struct InstallRequest {
     data: DataDir,
@@ -119,7 +108,7 @@ pub struct InstallRequest {
     task: Option<TaskStages>,
     scope: EventScope,
     instance: Option<InstanceId>,
-    retry: bool,
+    cancellation: InstallCancellation,
 }
 
 impl InstallRequest {
@@ -148,12 +137,15 @@ impl InstallRequest {
             task: None,
             scope,
             instance: None,
-            retry: false,
+            cancellation: InstallCancellation::default(),
         })
     }
 
-    pub fn with_retry(mut self, retry: bool) -> Self {
-        self.retry = retry;
+    pub(in crate::desktop) fn with_cancellation(
+        mut self,
+        cancellation: InstallCancellation,
+    ) -> Self {
+        self.cancellation = cancellation;
         self
     }
 
@@ -236,7 +228,7 @@ impl InstallRequest {
             terminal,
             purpose,
             self.instance,
-            self.retry,
+            false,
         );
         let _span = operation_span("install", observation.trace()).entered();
         let task = self.task.take();
@@ -270,6 +262,21 @@ impl InstallRequest {
         finish_install(purpose, installed, finish, stages, owner, observation)
     }
 
+    fn admit(
+        &self,
+        task: Option<TaskStages>,
+        purpose: InstallPurpose,
+    ) -> Result<(Option<File>, TaskStages, Option<TaskOwner>), String> {
+        let workspace = lock_active_workspace(&self.data)?;
+        let (stages, owner) = match task {
+            Some(stages) => (stages, None),
+            None => {
+                let owner = self.begin_task(purpose)?;
+                (owner.stages(), Some(owner))
+            }
+        };
+        Ok((workspace, stages, owner))
+    }
     fn begin_task(&self, purpose: InstallPurpose) -> Result<TaskOwner, String> {
         let mut planned = GAME_STAGES.to_vec();
         if matches!(
@@ -279,10 +286,12 @@ impl InstallRequest {
             planned.push(StageKind::Publish);
         }
         self.events
-            .begin_download(
+            .download_center()
+            .begin_cancellable(
                 DownloadTaskKind::Install { purpose },
                 &self.target.key(),
                 &planned,
+                self.cancellation.clone(),
             )
             .map_err(|error| error.to_string())
     }

@@ -12,7 +12,7 @@ use std::path::Path;
 
 use axlauncher_download_spi::{DEFAULT_CONCURRENCY, DownloadMode, FileDownloader, MissingFile};
 use axlauncher_install::{
-    assets::{AssetIndexDocument, missing_flat_copies},
+    assets::{AssetIndexDocument, materialise_flat},
     prepare::{
         PrepareError, Prepared, Progress, index_error, outstanding, parse_index, parse_local_index,
         summarise,
@@ -158,33 +158,6 @@ pub(crate) async fn prepare_reporting(
 /// Starts the large sound files first so they do not finish after the small objects.
 fn largest_first(assets: &mut [MissingFile]) {
     assets.sort_by_key(|asset| std::cmp::Reverse(asset.size));
-}
-
-#[axlauncher_attributes::compat(
-    reason = "Materialize flat virtual and resources asset trees for pre-1.7.3 Minecraft asset indexes",
-    remove_when = "Minecraft versions prior to 1.7.3 are dropped"
-)]
-fn materialise_flat(
-    game: &GameDir,
-    directory: &Path,
-    id: &str,
-    index: &AssetIndexDocument,
-) -> Vec<String> {
-    const MAX_FLAT_FAILURES: usize = 8;
-    let mut failures = Vec::new();
-    for (destination, hash) in missing_flat_copies(game, directory, id, index) {
-        let Some(source) = game.asset_object(hash) else {
-            continue;
-        };
-        let result = std::fs::read(source)
-            .and_then(|bytes| axlauncher_storage::write_atomic(&destination, &bytes));
-        if let Err(error) = result
-            && failures.len() < MAX_FLAT_FAILURES
-        {
-            failures.push(format!("{}: {error}", destination.display()));
-        }
-    }
-    failures
 }
 
 #[cfg(test)]

@@ -166,15 +166,14 @@ impl RootView {
         cx: &mut Context<'_, Self>,
     ) -> axlauncher_ui::Button {
         let directory = entry.location().directory().to_path_buf();
-        let launchable = entry.game().and_then(|game| game.version()).is_some();
         launch_button(
             ElementId::Name(format!("card-launch:{}", directory.display()).into()),
             selected,
             true,
-            !launchable,
+            self.launch_button_disabled(entry, cx),
             cx,
         )
-        .label(tr(cx, "instances.launch"))
+        .label(self.launch_button_label(&directory, "instances.launch", cx))
         .on_click(cx.listener(move |view, _, window, cx| view.launch(&directory, window, cx)))
     }
 
@@ -191,7 +190,6 @@ impl RootView {
             instance_row::RowState {
                 index,
                 selected,
-                installations: self.installations.get(entry.location().game_root()),
                 launch: self.launches.get(directory),
                 has_report: self.has_crash_report(directory),
                 availability: instance_row::Availability {

@@ -1,31 +1,12 @@
-use std::{fs::File, time::Instant};
+use std::time::Instant;
 
 use axlauncher_event::EventMetadata;
 use axlauncher_observability::{Metrics, TraceContext, metric, operation_span};
 
 use super::{
-    DataDir, DownloadOptions, InstallCancellation, InstallPurpose, InstallRequest, InstallStages,
-    InstallTarget, Progress, StagedMinecraftPack, TaskOwner, TaskStages, java,
-    lock_active_workspace, on_worker, worker,
+    DataDir, DownloadOptions, InstallCancellation, InstallStages, InstallTarget, Progress,
+    StagedMinecraftPack, TaskStages, java, on_worker, worker,
 };
-
-impl InstallRequest {
-    pub(super) fn admit(
-        &self,
-        task: Option<TaskStages>,
-        purpose: InstallPurpose,
-    ) -> Result<(Option<File>, TaskStages, Option<TaskOwner>), String> {
-        let workspace = lock_active_workspace(&self.data)?;
-        let (stages, owner) = match task {
-            Some(stages) => (stages, None),
-            None => {
-                let owner = self.begin_task(purpose)?;
-                (owner.stages(), Some(owner))
-            }
-        };
-        Ok((workspace, stages, owner))
-    }
-}
 
 impl InstallTarget {
     /// Shared installations exclude isolated runtimes and unsupported loaders.

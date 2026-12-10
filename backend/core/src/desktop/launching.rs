@@ -8,9 +8,8 @@ use std::sync::OnceLock;
 use std::time::Instant;
 
 use axlauncher_event::{EventId, EventScope, ReserveError};
-use axlauncher_install::{loader, vanilla};
 use axlauncher_launch::{
-    FlowError, GameLanguage, HeapPolicy, LaunchCommand, LaunchRequest, SystemJava, Target,
+    FlowError, GameLanguage, HeapPolicy, LaunchCommand, LaunchRequest, SystemJava,
     flow::{self, VersionInspection},
     plan::Session,
 };
@@ -27,6 +26,7 @@ use super::{
 };
 
 pub mod diagnostics;
+mod installation;
 pub mod log_share;
 mod observe;
 mod player;
@@ -65,10 +65,12 @@ pub enum LaunchFailure {
 #[derive(Clone, Default)]
 pub struct LaunchControl {
     stop: axlauncher_spi::StopSignal,
+    installation: axlauncher_worker::Cancellation,
 }
 impl LaunchControl {
     pub fn stop(&self) {
         self.stop.request();
+        self.installation.cancel();
     }
     pub fn is_requested(&self) -> bool {
         self.stop.is_requested()
@@ -82,6 +84,8 @@ pub struct LaunchJob {
     data: DataDir,
     vanilla: bool,
     processors: Option<processor_check::ProcessorCheck>,
+    instance: Instance,
+    unresolved_version: bool,
 }
 
 enum JavaPreference {
@@ -90,6 +94,15 @@ enum JavaPreference {
 }
 
 impl LaunchJob {
+    fn mark_attempt(&mut self, attempt: uuid::Uuid) {
+        self.request.game_marker = Some(axlauncher_storage::GameMarker::new(&self.data, attempt));
+    }
+
+    fn hold_workspace(&self) -> Result<Option<std::fs::File>, LaunchFailure> {
+        super::workspace_relocation::lock_active_workspace(&self.data)
+            .map_err(LaunchFailure::Failed)
+    }
+
     pub fn for_instance(
         data: &DataDir,
         instance: &Instance,
@@ -97,7 +110,7 @@ impl LaunchJob {
         settings: Option<&SettingsSnapshot>,
     ) -> Option<Self> {
         let game = instance.game()?;
-        let version = game.version()?;
+        let version = game.version().or_else(|| game.base())?;
         let language = preferred_game_language(settings);
         let location = instance.location();
         let minecraft_root = location
@@ -128,6 +141,8 @@ impl LaunchJob {
             data: data.clone(),
             vanilla,
             processors: minecraft_root.and_then(|_| processor_check::ProcessorCheck::new(&game)),
+            instance: instance.clone(),
+            unresolved_version: game.version().is_none(),
         })
     }
 
@@ -204,39 +219,6 @@ impl LaunchJob {
             .map(Path::to_path_buf);
         Ok((java::provider(&self.data, &saved), request))
     }
-
-    /// Reserves the attempt identity before the view subscribes to its events.
-    pub fn begin(mut self, events: &DesktopEvents) -> Result<LaunchAttempt, ReserveError> {
-        let attempt = uuid::Uuid::new_v4();
-        self.request.game_marker = Some(axlauncher_storage::GameMarker::new(&self.data, attempt));
-        let scope = EventScope::Launch(attempt);
-        let (terminal, running) = events.reserve_launch(self.instance_directory())?;
-        Ok(LaunchAttempt {
-            job: self,
-            observation: Some(observe::Observation::new(events, scope, terminal)),
-            control: LaunchControl::default(),
-            _running: running,
-        })
-    }
-
-    fn check_files(&self) -> Result<(), LaunchFailure> {
-        let game = &self.request.game_root;
-        let version = self.version_id();
-        let target = Target::host();
-        let checked = if self.vanilla {
-            vanilla::check_files(game, version, &target)
-        } else {
-            loader::check_instance_files(game, self.instance_directory(), version, &target)
-        };
-        checked
-            .and_then(|()| match &self.processors {
-                Some(processors) => processors.verify(game, version),
-                None => Ok(()),
-            })
-            .map_err(|error| {
-                LaunchFailure::NeedsInstall(format!("Install game files to continue. {error}"))
-            })
-    }
 }
 
 fn version_lock_error(error: axlauncher_storage::LockError) -> LaunchFailure {
@@ -248,10 +230,31 @@ pub struct LaunchAttempt {
     job: LaunchJob,
     observation: Option<observe::Observation>,
     control: LaunchControl,
+    events: DesktopEvents,
     _running: DirectoryHold,
+    _shared: Option<DirectoryHold>,
 }
 
 impl LaunchAttempt {
+    /// Reserves the attempt identity before the view subscribes to its events.
+    pub fn begin(mut job: LaunchJob, events: &DesktopEvents) -> Result<Self, ReserveError> {
+        let attempt = uuid::Uuid::new_v4();
+        job.mark_attempt(attempt);
+        let scope = EventScope::Launch(attempt);
+        let (terminal, running) = events.reserve_launch(job.instance_directory())?;
+        let shared = (job.instance_directory() != job.instance_folder())
+            .then(|| events.hold_launch_directory(job.instance_folder()))
+            .transpose()?;
+        Ok(Self {
+            job,
+            observation: Some(observe::Observation::new(events, scope, terminal)),
+            control: LaunchControl::default(),
+            events: events.clone(),
+            _running: running,
+            _shared: shared,
+        })
+    }
+
     pub fn scope(&self) -> EventScope {
         self.observation
             .as_ref()
@@ -268,10 +271,6 @@ impl LaunchAttempt {
 
     pub fn control(&self) -> LaunchControl {
         self.control.clone()
-    }
-
-    pub fn game_root(&self) -> &Path {
-        self.job.game_root()
     }
 
     pub fn instance_directory(&self) -> &Path {
@@ -306,7 +305,7 @@ impl LaunchAttempt {
                 .await;
             return Err(LaunchFailure::Canceled);
         }
-        let session = match resolve_session(player, options).await {
+        let session = match resolve_session(player, options.clone()).await {
             Ok(session) => session,
             Err(failure) => return self.fail(failure).await,
         };
@@ -315,36 +314,31 @@ impl LaunchAttempt {
                 .await;
             return Err(LaunchFailure::Canceled);
         }
-        let workspace = match super::workspace_relocation::lock_active_workspace(&self.job.data) {
+        let workspace = match self.job.hold_workspace() {
             Ok(guard) => guard,
-            Err(error) => return self.fail(LaunchFailure::Failed(error)).await,
+            Err(error) => return self.fail(error).await,
         };
-        self.start_game(&session, workspace).await
+        let game = match self.ensure_installed(options).await {
+            Ok(game) => game,
+            Err(error) => return self.fail(error).await,
+        };
+        if self.control.is_requested() {
+            return self.fail(LaunchFailure::Canceled).await;
+        }
+        self.start_game(&session, game, workspace).await
     }
 
     async fn start_game(
         &mut self,
         session: &Session,
+        game: std::fs::File,
         workspace: Option<std::fs::File>,
     ) -> Result<(), LaunchFailure> {
-        let game = match self.job.request.game_root.lock(GameAccess::Launch) {
-            Ok(lock) => lock,
-            Err(error) => {
-                return self
-                    .fail(LaunchFailure::Failed(format!(
-                        "Cannot lock shared game files for launch: {error}"
-                    )))
-                    .await;
-            }
-        };
         let _version = match self.job.lock_version() {
             Ok(version) => version,
             Err(failure) => return self.fail(failure).await,
         };
-        let configured = self
-            .job
-            .check_files()
-            .and_then(|()| self.job.configured_launch().map_err(launch_error));
+        let configured = self.job.configured_launch().map_err(launch_error);
         let (java, request) = match configured {
             Ok(configured) => configured,
             Err(failure) => return self.fail(failure).await,
@@ -387,7 +381,7 @@ impl LaunchAttempt {
             let has_report = diagnostics::record(
                 observation.scope(),
                 self.job.version_id(),
-                &self.job.request.game_root,
+                self.job.game_tree(),
                 &command,
                 &run,
                 session,

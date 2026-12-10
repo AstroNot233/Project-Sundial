@@ -5,6 +5,10 @@ use super::*;
 use crate::desktop::settings::SettingsSnapshot;
 use axlauncher_storage::{RunMode, WorkspaceAccess, lock_workspace};
 
+fn install_key(game: &Game) -> Option<String> {
+    InstallTarget::for_game(game).map(|target| target.key())
+}
+
 #[test]
 fn installation_keys_follow_the_profile_not_its_resolved_version() {
     let game = Game::new("1.21.11");

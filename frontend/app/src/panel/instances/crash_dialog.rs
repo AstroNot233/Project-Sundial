@@ -18,7 +18,12 @@ impl RootView {
             .is_some_and(|scope| diagnostics::report(*scope).is_some())
     }
 
-    pub(super) fn show_crash_report(&self, directory: &Path, window: &mut Window, cx: &mut App) {
+    pub(in crate::panel) fn show_crash_report(
+        &self,
+        directory: &Path,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         let Some(scope) = self.crash_reports.get(directory).copied() else {
             return;
         };

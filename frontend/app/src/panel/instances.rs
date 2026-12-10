@@ -51,7 +51,7 @@ pub(super) use library::LibraryView;
 mod rename;
 mod upgrade;
 
-use instance_row::RowAction;
+pub(super) use instance_row::RowAction;
 
 #[derive(Clone)]
 struct InstanceMemoryEdit {
@@ -64,7 +64,6 @@ pub(super) type InstanceBindings = HashMap<EventScope, changes::InstanceSubscrip
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum InstanceOperation {
-    Install,
     Delete,
     Rename,
     Isolation,
@@ -94,7 +93,7 @@ impl InstanceOperations {
 mod tests;
 
 impl RootView {
-    fn java_write_pending(&self, instance: &Instance, cx: &Context<'_, Self>) -> bool {
+    pub(super) fn java_write_pending(&self, instance: &Instance, cx: &Context<'_, Self>) -> bool {
         self.java
             .read(cx)
             .write_pending(&super::java::preference_owner(instance))
@@ -193,7 +192,11 @@ impl RootView {
         cx.notify();
     }
 
-    pub(super) fn launch_job(&self, entry: &Instance, player_name: String) -> Option<LaunchJob> {
+    pub(in crate::panel) fn launch_job(
+        &self,
+        entry: &Instance,
+        player_name: String,
+    ) -> Option<LaunchJob> {
         LaunchJob::for_data_root(
             self.paths.as_ref()?,
             entry,

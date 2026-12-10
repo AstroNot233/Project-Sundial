@@ -207,6 +207,7 @@ fn launch_payloads_carry_no_session_credentials() {
         reason: None,
         exit: None,
         has_report: false,
+        installed_version: None,
     };
     assert!(!format!("{terminal:?}").contains("accessToken"));
     assert!(!format!("{terminal:?}").contains("session"));

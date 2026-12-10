@@ -5,19 +5,17 @@
 
 use std::path::Path;
 
-use axlauncher_core::desktop::{
-    installation::InstallTarget,
-    launching::{LaunchFailureKind, LaunchOutcome, LaunchState, LaunchTerminal},
+use axlauncher_core::desktop::launching::{
+    LaunchFailureKind, LaunchOutcome, LaunchState, LaunchTerminal,
 };
 use axlauncher_ui::{AnyWindowHandle, AppContext, AsyncApp, Context, WeakEntity};
 
-use crate::installations::Installation;
 use crate::launches::{self, Launch};
 
 use super::RootView;
 
 impl RootView {
-    pub(super) fn stop(&mut self, directory: &Path, cx: &mut Context<'_, Self>) {
+    pub(in crate::panel) fn stop(&mut self, directory: &Path, cx: &mut Context<'_, Self>) {
         if let Some(control) = self.launch_controls.get(directory) {
             control.stop();
         }
@@ -28,7 +26,7 @@ impl RootView {
     }
 
     /// Follows a started launch until it settles, reporting as the row expects.
-    pub(super) async fn watch_launch(
+    pub(in crate::panel) async fn watch_launch(
         launch: launches::LaunchTask,
         view: WeakEntity<Self>,
         window: AnyWindowHandle,
@@ -36,7 +34,6 @@ impl RootView {
     ) {
         let launches::LaunchTask {
             control: _,
-            game_root,
             directory,
             version,
             mut updates,
@@ -77,7 +74,7 @@ impl RootView {
                         });
                     }
                     if view.update(cx, |view, cx| {
-                        view.apply_launch_terminal(&game_root, &directory, &version, event, cx)
+                        view.apply_launch_terminal(&directory, &version, event, cx)
                     }).is_ok()
                         && let Some(report) = report
                         && let Err(error) = cx.update_window(window, |_, window, cx| {
@@ -94,7 +91,6 @@ impl RootView {
 
     fn apply_launch_terminal(
         &mut self,
-        root: &Path,
         directory: &Path,
         version: &str,
         terminal: axlauncher_core::desktop::events::EventView<LaunchTerminal>,
@@ -119,16 +115,6 @@ impl RootView {
             },
             LaunchOutcome::Exited => Launch::Exited,
             LaunchOutcome::Canceled => Launch::Canceled,
-            LaunchOutcome::Failed(LaunchFailureKind::NeedsInstall) => {
-                self.clear_completed_installation(root, directory);
-                Launch::NeedsInstall(
-                    terminal
-                        .payload()
-                        .reason()
-                        .unwrap_or(crate::i18n::tr(cx, "launch.needs-install"))
-                        .to_owned(),
-                )
-            }
             LaunchOutcome::Failed(LaunchFailureKind::JavaRequired(required)) => {
                 Launch::Failed(crate::i18n::interpolate(
                     crate::i18n::tr(cx, "launch.java-required"),
@@ -143,7 +129,15 @@ impl RootView {
                     .to_owned(),
             ),
         };
-        self.set_launch(directory, version, launch, cx);
+        if let Launch::Failed(reason) = &launch {
+            self.show_operation_error(reason.clone());
+        }
+        self.set_launch(
+            directory,
+            terminal.payload().installed_version().unwrap_or(version),
+            launch,
+            cx,
+        );
     }
 
     pub(crate) fn set_launch(
@@ -170,28 +164,11 @@ impl RootView {
         self.sync_content_busy(cx);
         cx.notify();
     }
-
-    /// Forgets a completed install for the profile at `directory`, so a launch
-    /// that found files missing offers Install again.
-    pub(crate) fn clear_completed_installation(&mut self, root: &Path, directory: &Path) {
-        let Some(key) = self
-            .instances
-            .find(directory)
-            .and_then(InstallTarget::for_instance)
-            .map(|target| target.key())
-        else {
-            return;
-        };
-        if let Some(states) = self.installations.get_mut(root)
-            && matches!(states.get(&key), Some(Installation::Complete))
-        {
-            states.remove(&key);
-        }
-    }
 }
 
 fn launch_status(event: &axlauncher_core::desktop::launching::LaunchEvent) -> Launch {
     match event.state {
+        LaunchState::Installing => Launch::Installing,
         LaunchState::Running if event.slow_start => Launch::SlowStart {
             window_shown: event.window_shown,
         },

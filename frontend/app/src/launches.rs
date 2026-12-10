@@ -14,7 +14,7 @@ use axlauncher_core::desktop::events::{EventView, ReserveError, ScopedSubscripti
 use axlauncher_core::desktop::settings::LauncherLanguage;
 use axlauncher_core::desktop::{
     events::DesktopEvents,
-    launching::{LaunchEvent, LaunchJob, LaunchTerminal, Player},
+    launching::{LaunchAttempt, LaunchEvent, LaunchJob, LaunchTerminal, Player},
     settings::DownloadOptions,
 };
 use axlauncher_ui::AppContext;
@@ -25,6 +25,7 @@ use crate::event_subscriptions::{LatestSubscription, subscribe_event, subscribe_
 #[derive(Clone)]
 pub(crate) enum Launch {
     Starting,
+    Installing,
     Ready {
         window_shown: bool,
     },
@@ -43,7 +44,6 @@ pub(crate) enum Launch {
     },
     Exited,
     Canceled,
-    NeedsInstall(String),
     Failed(String),
 }
 
@@ -51,13 +51,18 @@ impl Launch {
     pub(crate) fn is_active(&self) -> bool {
         matches!(
             self,
-            Self::Starting | Self::Ready { .. } | Self::SlowStart { .. } | Self::Stopping
+            Self::Starting
+                | Self::Installing
+                | Self::Ready { .. }
+                | Self::SlowStart { .. }
+                | Self::Stopping
         )
     }
 
     pub(crate) fn message(&self, language: LauncherLanguage) -> std::borrow::Cow<'_, str> {
         let message = match self {
             Self::Starting => text(language, "launch.starting"),
+            Self::Installing => text(language, "launch.installing"),
             Self::Ready { window_shown } => text(
                 language,
                 if *window_shown {
@@ -84,7 +89,7 @@ impl Launch {
             }
             Self::Exited => text(language, "launch.exited"),
             Self::Canceled => text(language, "launch.cancelled"),
-            Self::NeedsInstall(error) | Self::Failed(error) => error,
+            Self::Failed(error) => error,
         };
         std::borrow::Cow::Borrowed(message)
     }
@@ -98,10 +103,9 @@ pub(crate) fn start(
     events: &DesktopEvents,
     cx: &mut impl AppContext,
 ) -> Result<LaunchTask, ReserveError> {
-    let attempt = job.begin(events)?;
+    let attempt = LaunchAttempt::begin(job, events)?;
     let scope = attempt.scope();
     let control = attempt.control();
-    let game_root = attempt.game_root().to_path_buf();
     let version = attempt.version_id().to_owned();
     let updates = subscribe_latest::<LaunchEvent>(events, scope, "instance-launch-progress");
     let terminal =
@@ -110,7 +114,6 @@ pub(crate) fn start(
     task.detach();
     Ok(LaunchTask {
         control,
-        game_root,
         directory,
         version,
         updates,
@@ -121,7 +124,6 @@ pub(crate) fn start(
 /// A running launch: where it was started, what it reports, and its outcome.
 pub(crate) struct LaunchTask {
     pub(crate) control: axlauncher_core::desktop::launching::LaunchControl,
-    pub(crate) game_root: PathBuf,
     pub(crate) directory: PathBuf,
     pub(crate) version: String,
     pub(crate) updates: LatestSubscription<EventView<LaunchEvent>>,

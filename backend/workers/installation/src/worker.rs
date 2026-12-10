@@ -213,6 +213,11 @@ impl Install<'_> {
             result => result,
         }
         .map_err(|error| self.relay.loader_error(error))?;
+        let document =
+            axlauncher_launch::chain::load_resolved(self.data.game(), &installed.version_id)
+                .map_err(|error| error.to_string())?;
+        self.ensure_java(&installed.version_id, &document, java)
+            .await?;
         Ok(installed.version_id)
     }
 

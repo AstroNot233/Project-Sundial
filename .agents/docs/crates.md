@@ -58,6 +58,10 @@ and sequences the owner calls, but does not implement loader protocols, file
 preparation, profile writes, or process execution. GPUI workers and channels,
 progress redraw throttling, and view state stay in `frontend`.
 
+New instances are published after game installation succeeds. A launch checks
+local readiness before spawning and reuses the desktop installation service to
+prepare missing files in the owning game tree.
+
 State persists the Java catalog in `settings/javas.json`, with per-major
 preferences and machine-local preferences keyed by portable profile ID. Managed
 Java runtimes live at `<workspace>/meta/runtimes`. Portable startup rebases moved

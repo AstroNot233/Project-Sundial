@@ -258,7 +258,7 @@ impl InstallRequest {
         self.install_stage(staged, report)
     }
 
-    fn reject_new_instance(mut self, error: String) -> Result<PathBuf, String> {
+    pub(super) fn reject_new_instance(mut self, error: String) -> Result<PathBuf, String> {
         if let Some(terminal) = self.terminal.take() {
             Observation::new(
                 &self.events,
@@ -266,7 +266,7 @@ impl InstallRequest {
                 terminal,
                 InstallPurpose::NewInstance,
                 self.instance,
-                self.retry,
+                false,
             )
             .finish(InstallOutcome::Failed, None, Some(error.clone()));
         }

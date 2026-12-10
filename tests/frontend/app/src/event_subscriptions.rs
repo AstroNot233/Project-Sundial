@@ -346,7 +346,7 @@ fn a_launch_terminal_keeps_its_own_reliable_channel() {
     };
     assert_eq!(
         terminal.payload().outcome(),
-        LaunchOutcome::Failed(LaunchFailureKind::NeedsInstall)
+        LaunchOutcome::Failed(LaunchFailureKind::Other)
     );
     let _ = updates.try_latest();
     cx.quit();

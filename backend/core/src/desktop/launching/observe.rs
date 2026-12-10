@@ -18,6 +18,7 @@ use crate::desktop::events::publish_reserved;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LaunchState {
     Requested,
+    Installing,
     Prepared,
     Starting,
     Running,
@@ -83,6 +84,7 @@ pub struct LaunchTerminal {
     reason: Option<String>,
     exit: Option<super::ExitStatusFacts>,
     has_report: bool,
+    installed_version: Option<String>,
 }
 
 impl LaunchTerminal {
@@ -102,6 +104,10 @@ impl LaunchTerminal {
 
     pub fn reason(&self) -> Option<&str> {
         self.reason.as_deref()
+    }
+
+    pub fn installed_version(&self) -> Option<&str> {
+        self.installed_version.as_deref()
     }
 }
 
@@ -126,6 +132,7 @@ struct ProgressState {
 struct RunSummary {
     exit: Option<super::ExitStatusFacts>,
     has_report: bool,
+    installed_version: Option<String>,
 }
 
 pub(super) struct Observation {
@@ -192,10 +199,12 @@ impl Observation {
     }
 
     pub(super) fn record_run(&mut self, exit: super::ExitStatusFacts, has_report: bool) {
-        self.run = RunSummary {
-            exit: Some(exit),
-            has_report,
-        };
+        self.run.exit = Some(exit);
+        self.run.has_report = has_report;
+    }
+
+    pub(super) fn record_installed_version(&mut self, version: &str) {
+        self.run.installed_version = Some(version.to_owned());
     }
 
     pub(super) fn advance(&mut self, state: LaunchState) {
@@ -294,6 +303,7 @@ impl Observation {
                 reason,
                 exit: self.run.exit,
                 has_report: self.run.has_report,
+                installed_version: self.run.installed_version.take(),
             },
             Some(&self.initial),
         );
@@ -316,10 +326,11 @@ impl Drop for Observation {
 const fn rank(state: LaunchState) -> u8 {
     match state {
         LaunchState::Requested => 0,
-        LaunchState::Prepared => 1,
-        LaunchState::Starting => 2,
-        LaunchState::Running => 3,
-        LaunchState::Ready => 4,
+        LaunchState::Installing => 1,
+        LaunchState::Prepared => 2,
+        LaunchState::Starting => 3,
+        LaunchState::Running => 4,
+        LaunchState::Ready => 5,
     }
 }
 

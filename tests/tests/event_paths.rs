@@ -16,8 +16,10 @@ mod frontend_boundary;
 mod settings;
 
 const LAUNCHES: &str = include_str!("../../frontend/app/src/launches.rs");
-const INSTALLS: &str = include_str!("../../frontend/app/src/installations.rs");
+const INSTALLS: &str = include_str!("../../frontend/app/src/panel/profile_creation/destination.rs");
 const ACTIONS: &str = include_str!("../../frontend/app/src/panel/instances/actions.rs");
+const LAUNCH_SESSION: &str =
+    include_str!("../../frontend/app/src/panel/instances/launch_session.rs");
 const SUBSCRIPTIONS: &str = include_str!("../../frontend/app/src/event_subscriptions.rs");
 const ACCOUNTS: &str = include_str!("../../frontend/app/src/panel/accounts.rs");
 const ACCOUNTS_STATE: &str = include_str!("../../frontend/app/src/panel/accounts/view_state.rs");
@@ -110,8 +112,8 @@ fn progress_uses_bounded_latest_value_delivery() {
     assert!(LAUNCHES.contains("subscribe_latest"));
     assert!(!INSTALLS.contains("subscribe_lossy"));
     assert!(!LAUNCHES.contains("subscribe_lossy"));
-    assert!(ACTIONS.contains("updates.latest()"));
-    assert!(ACTIONS.contains("updates.try_latest()"));
+    assert!(LAUNCH_SESSION.contains("updates.latest()"));
+    assert!(LAUNCH_SESSION.contains("updates.try_latest()"));
 }
 
 #[test]
@@ -232,8 +234,9 @@ fn event_crate_has_no_compile_time_registration_scaffold() {
 
 #[test]
 fn profile_install_path_has_no_progress_callback() {
-    assert!(INSTALLS.contains("request.install(&path)"));
-    assert!(!INSTALLS.contains("request.install(&path, |_| {})"));
+    let launch_installation =
+        include_str!("../../backend/core/src/desktop/launching/installation.rs");
+    assert!(launch_installation.contains("request.install_profile(instance)"));
     let installation = include_str!("../../backend/core/src/desktop/installation/service.rs");
     assert!(installation.contains("pub fn install(self, directory: &Path)"));
 }

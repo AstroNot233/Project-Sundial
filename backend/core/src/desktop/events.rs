@@ -30,6 +30,7 @@ use self::pipeline::command_pipeline;
 use super::downloads::DownloadCenter;
 
 pub mod content;
+mod launch_access;
 mod lifecycle;
 mod observability;
 mod pipeline;

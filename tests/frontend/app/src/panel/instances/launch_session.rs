@@ -40,4 +40,12 @@ fn launch_shows_starting_from_spawn_until_ready() {
         launch_status(&event),
         Launch::Ready { window_shown: true }
     ));
+
+    event.state = LaunchState::Installing;
+    let installing = launch_status(&event);
+    assert!(installing.is_active());
+    assert_eq!(
+        installing.message(LauncherLanguage::English),
+        "Installing game files…"
+    );
 }

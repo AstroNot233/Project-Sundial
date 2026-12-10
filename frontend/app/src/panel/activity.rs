@@ -122,15 +122,15 @@ impl ActivityLog {
     ) {
         let level = match status {
             Launch::Starting
+            | Launch::Installing
             | Launch::Ready { .. }
             | Launch::SlowStart { .. }
             | Launch::Stopping
             | Launch::Canceled => Level::Info,
             Launch::Exited | Launch::Stopped => Level::Success,
-            Launch::NeedsInstall(_)
-            | Launch::Failed(_)
-            | Launch::StartupFailed { .. }
-            | Launch::Crashed { .. } => Level::Error,
+            Launch::Failed(_) | Launch::StartupFailed { .. } | Launch::Crashed { .. } => {
+                Level::Error
+            }
         };
         self.push(
             level,

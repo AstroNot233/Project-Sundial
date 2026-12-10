@@ -116,10 +116,13 @@ impl RootView {
 
     fn detail_play(&self, entry: &Instance, cx: &mut Context<'_, Self>) -> axlauncher_ui::Button {
         let directory = entry.location().directory().to_path_buf();
-        let launchable = entry.game().and_then(|game| game.version()).is_some();
-        play_button("instance-content-play", !launchable, cx)
-            .label(tr(cx, "home.play"))
-            .on_click(cx.listener(move |view, _, window, cx| view.launch(&directory, window, cx)))
+        play_button(
+            "instance-content-play",
+            self.launch_button_disabled(entry, cx),
+            cx,
+        )
+        .label(self.launch_button_label(&directory, "home.play", cx))
+        .on_click(cx.listener(move |view, _, window, cx| view.launch(&directory, window, cx)))
     }
 
     /// Opens Discover bound to the page's instance when the content tools ask for it.

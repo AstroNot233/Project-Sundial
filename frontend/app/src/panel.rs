@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 use std::num::NonZeroU64;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[cfg(feature = "dev-tools")]
 use axlauncher_core::desktop::accounts::PreviewSession;
@@ -19,15 +19,12 @@ use axlauncher_core::desktop::settings::{
     fallen_proxy,
 };
 use axlauncher_scheduler::{FrontendScheduler, UiKey};
-#[cfg(feature = "dev-tools")]
-use axlauncher_ui::InputEvent;
 use axlauncher_ui::{AppContext, Context, Entity, InputState, Task, Window};
 
 use crate::Loaded;
 use crate::discover::Discover;
 use crate::event_subscriptions::PanelSubscriptions;
-use crate::installations::Installation;
-use crate::launches::Launch;
+use crate::launches::{self, Launch};
 use crate::modpacks::attempts::ModpackAttempts;
 use crate::ui_scheduler::{submit_window_reply, ui_scheduler};
 
@@ -39,6 +36,8 @@ mod construction;
 #[cfg(feature = "dev-tools")]
 #[path = "dev_tools/content_debug.rs"]
 mod content_debug;
+#[cfg(feature = "dev-tools")]
+mod debug_state;
 mod discover_modpacks;
 #[cfg(feature = "dev-tools")]
 #[path = "dev_tools/download_debug.rs"]
@@ -99,7 +98,6 @@ pub(crate) struct RootView {
     #[cfg(feature = "dev-tools")]
     inspection: instances::launch::Inspection,
     memory_edits: memory_edits::MemoryEdits,
-    installations: HashMap<PathBuf, HashMap<String, Installation>>,
     launches: HashMap<PathBuf, (String, Launch)>,
     crash_reports: HashMap<PathBuf, EventScope>,
     game_language: environment::GameLanguageField,
@@ -107,12 +105,72 @@ pub(crate) struct RootView {
     language_picker: environment::LanguagePicker,
     activity: activity::ActivityLog,
     account_events: PanelSubscriptions,
-    install_watchers: HashMap<PathBuf, Task<()>>,
     launch_controls: HashMap<PathBuf, axlauncher_core::desktop::launching::LaunchControl>,
     launch_watchers: HashMap<PathBuf, Task<()>>,
 }
 
 impl RootView {
+    pub(crate) fn launch(
+        &mut self,
+        directory: &Path,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if self.instance_files_busy(directory) || self.account_selection_pending(cx) {
+            return;
+        }
+        let Some(entry) = self.instances.find(directory) else {
+            return;
+        };
+        if self.java_write_pending(entry, cx) {
+            return;
+        }
+        let Some(job) = self.launch_job(entry, self.player_name(cx)) else {
+            return;
+        };
+        self.crash_reports.remove(directory);
+        self.operation_feedback = None;
+        let player = self.accounts.read(cx).player(cx);
+        self.set_launch(directory, job.version_id(), Launch::Starting, cx);
+        let options = SettingsSnapshot::download_options(self.settings.as_ref());
+        let version = job.version_id().to_owned();
+        let launch = match launches::start(
+            job,
+            directory.to_path_buf(),
+            player,
+            options,
+            &self.events,
+            cx,
+        ) {
+            Ok(launch) => launch,
+            Err(error) => {
+                self.set_launch(directory, &version, Launch::Failed(error.to_string()), cx);
+                return;
+            }
+        };
+        self.launch_controls
+            .insert(directory.to_owned(), launch.control.clone());
+        self.launch_watchers.retain(|_, task| !task.is_ready());
+        let window = window.window_handle();
+        let watcher =
+            cx.spawn(async move |view, cx| Self::watch_launch(launch, view, window, cx).await);
+        self.launch_watchers.insert(directory.to_owned(), watcher);
+    }
+    fn handle_row_action(
+        &mut self,
+        directory: &Path,
+        action: instances::RowAction,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        match action {
+            instances::RowAction::Select => self.select_instance(directory.to_path_buf(), cx),
+            instances::RowAction::Stop => self.stop(directory, cx),
+            instances::RowAction::Launch => self.launch(directory, window, cx),
+            instances::RowAction::Details => self.show_crash_report(directory, window, cx),
+        }
+    }
+
     fn initialize_events(&mut self, cx: &mut Context<'_, Self>) {
         #[cfg(feature = "dev-tools")]
         cx.subscribe(&self.player_input, Self::player_changed)
@@ -131,39 +189,6 @@ impl RootView {
         match self.page {
             shell::Page::InstanceContent(id) => Some(id),
             _ => None,
-        }
-    }
-
-    #[cfg(feature = "dev-tools")]
-    fn debug_page_is_open(&self) -> bool {
-        self.page == shell::Page::Debug
-    }
-
-    #[cfg(feature = "dev-tools")]
-    fn java_changed(
-        &mut self,
-        _: Entity<java::JavaPanel>,
-        event: &java::JavaEvent,
-        cx: &mut Context<'_, Self>,
-    ) {
-        match event {
-            java::JavaEvent::RefreshStarted => self.inspection.mark_java_refresh(),
-            java::JavaEvent::CatalogChanged => self.inspection.invalidate_refreshed_catalog(),
-            java::JavaEvent::CatalogWritten => self.invalidate_inspection(),
-        }
-        cx.notify();
-    }
-
-    #[cfg(feature = "dev-tools")]
-    fn player_changed(
-        &mut self,
-        _: Entity<InputState>,
-        event: &InputEvent,
-        cx: &mut Context<'_, Self>,
-    ) {
-        if matches!(event, InputEvent::Change) {
-            self.invalidate_inspection();
-            cx.notify();
         }
     }
 
@@ -186,28 +211,18 @@ impl RootView {
         self.inspection = instances::launch::Inspection::default();
     }
 
-    /// The profile the creation form describes, once its marker is on disk.
     fn create_profile(
         &mut self,
         _: Entity<profile_creation::ProfileCreation>,
         request: &profile_creation::ProfileRequested,
         cx: &mut Context<'_, Self>,
     ) {
-        if let Some(root) = &request.root {
-            self.install_new_minecraft(root.clone(), request.name.clone(), &request.game, cx);
-            return;
-        }
-        let Some(instances) = self.desktop_instances() else {
-            return;
-        };
-        let name = request.name.clone();
-        let reply = instances.submit_create(name.clone(), request.game.clone());
-        cx.spawn(async move |view, cx| {
-            let result = reply.await.map_err(|error| error.to_string());
-            view.update(cx, |view, cx| view.show_creation(&name, result, cx))
-                .unwrap_or_else(report_creation_error);
-        })
-        .detach();
+        self.install_new_instance(
+            request.root.clone(),
+            request.name.clone(),
+            &request.game,
+            cx,
+        );
     }
 
     fn show_creation(
@@ -380,8 +395,4 @@ impl RootView {
     fn fallen_proxy(&self) -> Option<SignInProxy> {
         fallen_proxy(self.settings.as_ref())
     }
-}
-
-fn report_creation_error(error: impl std::fmt::Display) {
-    tracing::debug!(%error, "Instance creation reply outlived the view");
 }
