@@ -58,11 +58,12 @@ impl ContainedChild {
 
     pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
         #[cfg(unix)]
+        if !self.signalled && !self.tree.leader_exited()? {
+            return Ok(None);
+        }
+        // Keep the leader waitable until the last group signal is sent.
+        #[cfg(unix)]
         if !self.signalled {
-            if !self.tree.leader_exited()? {
-                return Ok(None);
-            }
-            // Keep the leader waitable until the last group signal is sent.
             self.terminate()?;
         }
         self.child.try_wait()
