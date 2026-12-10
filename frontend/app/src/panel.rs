@@ -14,6 +14,7 @@ use axlauncher_core::desktop::bootstrap::DataRoot;
 use axlauncher_core::desktop::content::ContentClient;
 use axlauncher_core::desktop::events::{DesktopEvents, EventOrigin, EventScope};
 use axlauncher_core::desktop::instance_model::{Instance, InstanceId};
+use axlauncher_core::desktop::modpacks::ModpackClient;
 use axlauncher_core::desktop::settings::{
     SettingsClient, SettingsCommandError, SettingsReply, SettingsSnapshot, ThemeChoice,
     fallen_proxy,
@@ -78,7 +79,9 @@ pub(crate) struct RootView {
     instance_operations: instances::InstanceOperations,
     instance_subscriptions: instances::InstanceBindings,
     java: Entity<java::JavaPanel>,
+    modpacks: ModpackClient,
     modpack_attempts: Entity<ModpackAttempts>,
+    exports: HashMap<InstanceId, instances::ExportRun>,
     pack_checks: HashMap<
         axlauncher_core::desktop::instance_model::InstanceId,
         discover_modpacks::CheckedPack,
