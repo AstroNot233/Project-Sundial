@@ -6,7 +6,9 @@ use std::net::TcpListener;
 use std::time::Duration;
 
 use super::*;
-use crate::desktop::{downloads::TaskState, events::DesktopLifecycle, settings::SettingsSnapshot};
+use crate::desktop::{
+    downloads::TaskState, events::DesktopLifecycle, on_test_runtime, settings::SettingsSnapshot,
+};
 
 #[test]
 fn a_probe_saves_the_http1_response_under_the_data_root() {
