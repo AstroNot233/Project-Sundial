@@ -1,15 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::fs::File;
-use std::sync::Arc;
-
 use super::{Event, Output, ReplyObserver, State};
 use tokio::sync::mpsc::UnboundedSender;
 
 pub(super) struct Pending<Reply> {
     pub(super) sender: UnboundedSender<Event<Reply>>,
-    pub(super) lock: Option<Arc<[File]>>,
     pub(super) observe: Option<ReplyObserver<Reply>>,
 }
 

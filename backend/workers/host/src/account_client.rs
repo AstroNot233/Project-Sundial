@@ -139,7 +139,7 @@ impl DesktopAccounts {
             .ok_or("The embedded account worker is unavailable.")?;
         let data = self.data_dir();
         let command = Command::new(&data, action);
-        let mut request = worker.request_observed(&data, command, None, observe_commit(observe))?;
+        let mut request = worker.request_observed(&data, command, observe_commit(observe))?;
         let mut final_reply = None;
         loop {
             let next = match commit {

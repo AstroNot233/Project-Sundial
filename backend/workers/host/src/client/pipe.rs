@@ -1,7 +1,6 @@
 use std::io::{self, Write};
 use std::sync::mpsc;
 
-use serde::Serialize;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::protocol::{self, Event, Input};
@@ -29,19 +28,6 @@ impl<Reply> Request<Reply> {
         {
             let _ = self.writer.send(WriteFrame::Data(frame));
         }
-    }
-
-    pub fn respond(&self, callback: u64, response: impl Serialize) -> Result<(), String> {
-        let response = serde_json::to_value(response).map_err(|error| error.to_string())?;
-        let frame = protocol::encode(&Input::<()>::Callback {
-            id: self.id,
-            callback,
-            response,
-        })
-        .map_err(|error| error.to_string())?;
-        self.writer
-            .send(WriteFrame::Data(frame))
-            .map_err(|_| "The worker pipe is closed.".into())
     }
 
     pub const fn trace(&self) -> Option<TraceContext> {

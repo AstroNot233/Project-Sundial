@@ -10,10 +10,8 @@ use tokio::task::{JoinSet, LocalSet};
 use crate::protocol::{self, Input, Output};
 use axlauncher_observability::TraceContext;
 
-mod callbacks;
 mod logging;
 use crate::Cancellation;
-pub use callbacks::Callbacks;
 use logging::WorkerLogging;
 
 type Active = Arc<Mutex<HashMap<u64, Context>>>;
@@ -22,7 +20,6 @@ type Job<Command> = (u64, Command, Context);
 #[derive(Clone, Default)]
 struct Context {
     cancel: Cancellation,
-    callbacks: Callbacks,
     trace: Option<TraceContext>,
 }
 
@@ -90,16 +87,6 @@ where
     Handler: Fn(Command, Responder<Reply>, Cancellation) -> Work + 'static,
     Work: Future<Output = Result<(), String>> + 'static,
 {
-    serve_with_callbacks(move |command, reply, cancel, _| handle(command, reply, cancel))
-}
-
-pub fn serve_with_callbacks<Command, Reply, Handler, Work>(handle: Handler) -> i32
-where
-    Command: DeserializeOwned + Send + 'static,
-    Reply: Serialize + 'static,
-    Handler: Fn(Command, Responder<Reply>, Cancellation, Callbacks) -> Work + 'static,
-    Work: Future<Output = Result<(), String>> + 'static,
-{
     let logging = WorkerLogging::start();
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -135,11 +122,6 @@ fn read_requests<Command: DeserializeOwned>(
                 }
             }
             Ok(Some(Input::Cancel { id })) => cancel_request(&active, id),
-            Ok(Some(Input::Callback {
-                id,
-                callback,
-                response,
-            })) => callback_reply(&active, id, callback, response),
             Ok(Some(Input::Shutdown)) => break 0,
             Ok(None) => break 2,
             Err(_) => break 1,
@@ -178,19 +160,13 @@ fn cancel_request(active: &Active, id: u64) {
     }
 }
 
-fn callback_reply(active: &Active, id: u64, callback: u64, response: serde_json::Value) {
-    if let Some(context) = active.lock().expect("worker requests").get(&id) {
-        context.callbacks.deliver(callback, response);
-    }
-}
-
 async fn dispatch<Command, Reply, Handler, Work>(
     mut incoming: mpsc::UnboundedReceiver<Job<Command>>,
     active: Active,
     handle: Handler,
 ) where
     Reply: Serialize + 'static,
-    Handler: Fn(Command, Responder<Reply>, Cancellation, Callbacks) -> Work,
+    Handler: Fn(Command, Responder<Reply>, Cancellation) -> Work,
     Work: Future<Output = Result<(), String>> + 'static,
 {
     let mut tasks = JoinSet::new();
@@ -209,7 +185,7 @@ async fn dispatch<Command, Reply, Handler, Work>(
                     trace,
                     _type: PhantomData,
                 };
-                let work = handle(command, reply, context.cancel, context.callbacks);
+                let work = handle(command, reply, context.cancel);
                 let active = Arc::clone(&active);
                 tasks.spawn_local(async move {
                     let span = tracing::info_span!(

@@ -22,4 +22,4 @@ pub use client::{
 pub use dns::{configure_dns, dns_resolution};
 pub use native::Image;
 pub use protocol::Event;
-pub use server::{Callbacks, Responder, Retention, serve, serve_with_callbacks};
+pub use server::{Responder, Retention, serve};
