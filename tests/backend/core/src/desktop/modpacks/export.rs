@@ -244,6 +244,20 @@ fn a_cancelled_export_reports_cancellation() {
 }
 
 #[test]
+fn a_cancelled_export_after_hashing_still_reports_cancellation() {
+    let fixture = Fixture::new(&FILES);
+    let mut cancellation = ModpackExportCancellation::default();
+    let request = fixture.request(ModpackExportFormat::Modrinth, false, fixture.destination());
+    let result = block_on(fixture.client.export(request, &mut cancellation));
+    assert!(result.is_ok());
+    cancellation.cancel();
+    let error = fixture
+        .export_with(ModpackExportFormat::Modrinth, false, &mut cancellation)
+        .unwrap_err();
+    assert!(error.is_cancelled(), "{error}");
+}
+
+#[test]
 fn an_instance_without_files_fails_before_writing() {
     let fixture = Fixture::new(&[]);
     let error = fixture

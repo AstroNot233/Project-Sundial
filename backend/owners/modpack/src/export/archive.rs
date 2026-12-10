@@ -63,6 +63,7 @@ pub(super) fn write<W: Write + Seek>(
         copy(&mut input, &mut archive, &mut buffer, &mut tracker)?;
         tracker.finish_file();
     }
+    tracker.check_cancelled()?;
     archive.start_file(layout.manifest_name, entry_options(layout.manifest_name))?;
     archive.write_all(&layout.manifest)?;
     archive.finish()?;

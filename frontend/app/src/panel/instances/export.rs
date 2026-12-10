@@ -173,6 +173,9 @@ impl RootView {
                 );
                 self.show_operation_success(message);
             }
+            Err(error) if error.is_cancelled() => {
+                self.notice = Some(tr(cx, "instance-export.cancelled").into());
+            }
             Err(error) => self.show_operation_error(error.to_string()),
         }
         cx.notify();

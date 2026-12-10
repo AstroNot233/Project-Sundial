@@ -164,6 +164,13 @@ pub enum ModpackExportError {
     Pack(#[from] pack_export::ExportError),
 }
 
+impl ModpackExportError {
+    /// The export stopped because the caller cancelled it.
+    pub fn is_cancelled(&self) -> bool {
+        matches!(self, Self::Pack(pack_export::ExportError::Cancelled))
+    }
+}
+
 impl ModpackClient {
     /// Copies one workspace instance into an archive at a caller-chosen path.
     pub fn export(

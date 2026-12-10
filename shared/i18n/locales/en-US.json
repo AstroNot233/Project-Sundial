@@ -391,6 +391,7 @@
   "instance-export.format-modrinth": "Modrinth (.mrpack)",
   "instance-export.format-curseforge": "CurseForge (.zip)",
   "instance-export.player-data": "Include player data (saves, options, servers, screenshots)",
+  "instance-export.cancelled": "Export cancelled",
   "instance-export.confirm": "Export…",
   "instance-export.cancel": "Stop",
   "instance-export.done": "Exported the modpack",

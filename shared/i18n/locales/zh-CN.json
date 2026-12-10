@@ -391,6 +391,7 @@
   "instance-export.format-modrinth": "Modrinth（.mrpack）",
   "instance-export.format-curseforge": "CurseForge（.zip）",
   "instance-export.player-data": "包含玩家数据（存档、选项、服务器列表、截图）",
+  "instance-export.cancelled": "已取消导出",
   "instance-export.confirm": "导出…",
   "instance-export.cancel": "停止",
   "instance-export.done": "整合包已导出",

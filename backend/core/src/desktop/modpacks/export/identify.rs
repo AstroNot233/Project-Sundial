@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use axlauncher_content_index::{
-    ContentIndex, IndexSession, InstalledMatch, Sha1, fingerprint_file, hash_file_full,
+    ContentIndex, HashError, IndexSession, InstalledMatch, Sha1, fingerprint_file, hash_file_full,
 };
 use axlauncher_domain::content::{Platform, ProjectRef, VersionRef};
 use axlauncher_domain::pack::{PackLock, PackPath};
@@ -70,8 +70,10 @@ pub(super) fn hash(
         }
         let absolute = directory.join(&name);
         let canceled = || stop.is_cancelled();
-        let digest = hash_file_full(&absolute, canceled)
-            .map_err(|error| ModpackExportError::Preparation(format!("{name}: {error}")))?;
+        let digest = hash_file_full(&absolute, canceled).map_err(|error| match error {
+            HashError::Canceled => ModpackExportError::from(ExportError::Cancelled),
+            other => ModpackExportError::Preparation(format!("{name}: {other}")),
+        })?;
         let archive = content_archive(&file.path, &name);
         let fingerprint = (needs.curseforge && archive)
             .then(|| {

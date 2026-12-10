@@ -9,7 +9,7 @@ use std::path::Path;
 
 use axlauncher_event::{EventCategory, EventPayload, LifecyclePhase};
 use axlauncher_modpack::export::{
-    ExportPack, ExportProgress, ExportReport, FileSource, write as write_archive,
+    ExportError, ExportPack, ExportProgress, ExportReport, FileSource, write as write_archive,
 };
 use axlauncher_scheduler_backend::Cancellation;
 use axlauncher_storage::{AtomicFile, DataDir, DataPath, DiagnosticDirectory};
@@ -62,6 +62,9 @@ pub(super) fn write(
         &cancelled,
         progress,
     )?;
+    if stop.is_cancelled() {
+        return Err(ExportError::Cancelled.into());
+    }
     staging.commit(destination).map_err(preparation)?;
     Ok(report)
 }
