@@ -113,13 +113,15 @@ async fn run(request: Request) {
                 () = reply.closed() => (),
             }
         };
+        // The engine commits this file once it passes the gate. The task owns
+        // the separate transition that makes its final publication irreversible.
         DownloadEngine::shared()
             .download_cancellable(
                 &network,
                 job,
                 digest,
                 cancelled,
-                || cancel.begin_commit(),
+                || !cancel.is_cancelled(),
                 &written,
             )
             .await
