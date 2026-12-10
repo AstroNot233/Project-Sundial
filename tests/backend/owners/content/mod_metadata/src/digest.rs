@@ -21,11 +21,29 @@ fn streamed_sha1_and_lengths_match_the_complete_input_at_every_split() {
     let bytes = b"a b\tc\r\n\x0b\x0c";
     let expected = FileDigests {
         sha1: sha1(bytes),
+        sha512: None,
         length: 9,
         filtered_length: 5,
     };
     for split in 0..=bytes.len() {
         let mut digest = FileDigest::default();
+        digest.update(&bytes[..split]);
+        digest.update(&bytes[split..]);
+        assert_eq!(digest.finish(), expected, "split at {split}");
+    }
+}
+
+#[test]
+fn streamed_sha512_matches_the_complete_input_at_every_split() {
+    let bytes = b"a b\tc\r\n\x0b\x0c";
+    let expected = FileDigests {
+        sha1: sha1(bytes),
+        sha512: Some(sha512(bytes)),
+        length: 9,
+        filtered_length: 5,
+    };
+    for split in 0..=bytes.len() {
+        let mut digest = FileDigest::with_sha512();
         digest.update(&bytes[..split]);
         digest.update(&bytes[split..]);
         assert_eq!(digest.finish(), expected, "split at {split}");
