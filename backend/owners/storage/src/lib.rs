@@ -27,7 +27,7 @@ pub use folders::{
 };
 mod instance_files;
 mod instance_folders;
-pub use instance_files::{DiagnosticDirectory, InstanceFileBlocker, InstanceFiles};
+pub use instance_files::{DiagnosticDirectory, InstanceFileBlocker, InstanceFiles, InstanceTree};
 mod game_marker;
 mod relocation;
 pub use game_marker::{GameMarker, workspace_games_running};
@@ -96,7 +96,10 @@ pub fn canonical_game_path(path: &Path) -> io::Result<PathBuf> {
     dunce::canonicalize(path)
 }
 
-pub use axlauncher_storage_layout::{portable::rebase, startup::launcher_executable};
+pub use axlauncher_storage_layout::{
+    portable::rebase,
+    startup::{launcher_executable, user_directory},
+};
 
 /// Replaces `path` with `bytes` by writing a sibling temporary file and renaming
 /// it over the target.
