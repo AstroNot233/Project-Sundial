@@ -202,6 +202,52 @@ fn a_disabled_copy_of_an_included_file_is_skipped() {
 }
 
 #[test]
+fn pending_lookups_follow_the_format_that_still_lacks_an_identity() {
+    use super::identify::{Hashed, Identity, Needs, pending_files};
+
+    let hashed = |name: &str| Hashed {
+        path: axlauncher_domain::pack::PackPath::parse(name).unwrap(),
+        disabled: false,
+        sha1: "a9993e364706816aba3e25717850c26c9cd0d89d".parse().unwrap(),
+        sha512: String::new(),
+        size: 3,
+        archive: true,
+        fingerprint: Some(7),
+    };
+    let files = [hashed("mods/a.jar"), hashed("mods/b.jar")];
+    let identities = [
+        Some(Identity {
+            modrinth: None,
+            curseforge: Some(axlauncher_modpack::export::CurseForgeIds {
+                project: 2,
+                file: 3,
+            }),
+        }),
+        None,
+    ];
+    let (modern, forgeable) = pending_files(
+        &identities,
+        &files,
+        Needs {
+            modrinth: true,
+            curseforge: false,
+        },
+    );
+    assert_eq!(modern.len(), 2);
+    assert!(forgeable.is_empty());
+    let (modern, forgeable) = pending_files(
+        &identities,
+        &files,
+        Needs {
+            modrinth: false,
+            curseforge: true,
+        },
+    );
+    assert!(modern.is_empty());
+    assert_eq!(forgeable.len(), 1);
+}
+
+#[test]
 fn a_curseforge_export_writes_its_manifest() {
     let fixture = Fixture::new(&FILES);
     let destination = fixture.destination();

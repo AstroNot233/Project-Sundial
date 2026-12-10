@@ -154,7 +154,7 @@ pub(super) fn resolve(
     (identities, warnings)
 }
 
-fn pending_files(
+pub(super) fn pending_files(
     identities: &[Option<Identity>],
     files: &[Hashed],
     needs: Needs,
