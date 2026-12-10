@@ -142,14 +142,16 @@ fn pending_files(
     let mut modern = Vec::new();
     let mut forgeable = Vec::new();
     for (index, file) in files.iter().enumerate() {
-        if identities[index].is_some() || !file.archive {
+        if !file.archive {
             continue;
         }
+        let known = identities[index].as_ref();
         let sha1 = file.sha1.as_str().to_owned();
-        if needs.modrinth {
+        if needs.modrinth && known.is_none_or(|known| known.modrinth.is_none()) {
             modern.push((index, sha1.clone()));
         }
-        if let (true, Some(fingerprint)) = (needs.curseforge, file.fingerprint) {
+        let wants_ids = needs.curseforge && known.is_none_or(|known| known.curseforge.is_none());
+        if let (true, Some(fingerprint)) = (wants_ids, file.fingerprint) {
             forgeable.push((sha1, file.size, fingerprint));
         }
     }
@@ -210,7 +212,7 @@ fn curseforge_ids(project: &ProjectRef, version: &VersionRef) -> Option<CurseFor
     })
 }
 
-fn content_archive(path: &PackPath, disk_name: &str) -> bool {
+pub(super) fn content_archive(path: &PackPath, disk_name: &str) -> bool {
     const FOLDERS: [&str; 4] = ["mods", "resourcepacks", "shaderpacks", "datapacks"];
     const EXTENSIONS: [&str; 2] = ["jar", "zip"];
     let Some((folder, name)) = path.as_str().split_once('/') else {
@@ -219,7 +221,8 @@ fn content_archive(path: &PackPath, disk_name: &str) -> bool {
     if !FOLDERS.contains(&folder) || name.contains('/') {
         return false;
     }
-    let name = disk_name.to_ascii_lowercase();
+    let plain = disk_name.strip_suffix(".disabled").unwrap_or(disk_name);
+    let name = plain.to_ascii_lowercase();
     EXTENSIONS
         .iter()
         .any(|extension| name.ends_with(&format!(".{extension}")))

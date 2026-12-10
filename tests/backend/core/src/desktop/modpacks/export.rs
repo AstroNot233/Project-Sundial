@@ -108,6 +108,23 @@ impl Fixture {
     }
 }
 
+#[test]
+fn only_flat_content_archives_are_eligible_for_catalog_lookup() {
+    let archive = |path: &str, disk: &str| {
+        super::identify::content_archive(
+            &axlauncher_domain::pack::PackPath::parse(path).unwrap(),
+            disk,
+        )
+    };
+    assert!(archive("mods/a.jar", "mods/a.jar"));
+    assert!(archive("mods/a.jar", "mods/a.jar.disabled"));
+    assert!(archive("resourcepacks/x.zip", "resourcepacks/x.zip"));
+    assert!(archive("shaderpacks/x.zip", "shaderpacks/x.zip.disabled"));
+    assert!(!archive("mods/sub/a.jar", "mods/sub/a.jar"));
+    assert!(!archive("config/a.jar", "config/a.jar"));
+    assert!(!archive("mods/x.txt", "mods/x.txt"));
+}
+
 fn entries(path: &Path) -> Vec<String> {
     let archive = ZipArchive::new(File::open(path).unwrap()).unwrap();
     archive
