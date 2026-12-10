@@ -704,6 +704,7 @@ dependencies = [
  "axlauncher_download_spi",
  "axlauncher_event",
  "axlauncher_install",
+ "axlauncher_install_runtime",
  "axlauncher_instance_content",
  "axlauncher_java_discovery",
  "axlauncher_launch",
@@ -1261,16 +1262,12 @@ dependencies = [
 name = "axlauncher_worker"
 version = "0.1.0"
 dependencies = [
- "axlauncher_domain",
  "axlauncher_download_spi",
- "axlauncher_install",
  "axlauncher_network",
  "axlauncher_network_spi",
  "axlauncher_observability",
- "axlauncher_spi",
  "axlauncher_storage",
  "futures",
- "libc",
  "libloading 0.9.1",
  "serde",
  "serde_json",
@@ -1279,7 +1276,6 @@ dependencies = [
  "tracing",
  "url",
  "uuid",
- "windows-sys 0.61.2",
 ]
 
 [[package]]

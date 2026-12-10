@@ -7,6 +7,7 @@ pub mod arguments;
 pub mod artifacts;
 pub mod chain;
 pub mod classpath;
+pub mod contained;
 pub mod flow;
 mod jar;
 mod java;

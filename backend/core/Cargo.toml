@@ -23,6 +23,7 @@ axlauncher_domain = { workspace = true }
 axlauncher_download_spi = { workspace = true }
 axlauncher_event = { workspace = true }
 axlauncher_install = { workspace = true }
+axlauncher_install_runtime = { workspace = true }
 axlauncher_instance_content = { workspace = true }
 axlauncher_java_discovery = { workspace = true }
 axlauncher_launch = { workspace = true }

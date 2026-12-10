@@ -15,8 +15,6 @@ use axlauncher_worker::{Event, Images, Request, Service, WorkerKind};
 
 #[path = "embedded_workers/accounts.rs"]
 mod accounts;
-#[path = "embedded_workers/installation.rs"]
-mod installation;
 #[path = "embedded_workers/lifecycle.rs"]
 mod lifecycle;
 #[path = "embedded_workers/log_files.rs"]
@@ -25,8 +23,6 @@ mod log_files;
 mod native_minecraft;
 #[path = "embedded_workers/process_control.rs"]
 mod process_control;
-#[path = "../backend/workers/installation/tests/stand_in.rs"]
-mod stand_in;
 
 use accounts::account_snapshot;
 use process_control::kill;
@@ -61,7 +57,6 @@ impl Fixture {
                 Images::new(
                     image("AXLAUNCHER_DOWNLOAD_IMAGE"),
                     image("AXLAUNCHER_ACCOUNT_IMAGE"),
-                    image("AXLAUNCHER_INSTALL_IMAGE"),
                 )
             }),
         }
@@ -143,7 +138,7 @@ async fn finish<Reply>(request: &mut Request<Reply>) -> Result<(), String> {
 #[ignore = "run node scripts/desktop.ts smoke to supply the packaged desktop executable"]
 fn mismatched_worker_image_is_refused_and_removed() {
     let fixture = Fixture::new();
-    let wrong = Images::new(b"", b"not the embedded library", b"");
+    let wrong = Images::new(b"", b"not the embedded library");
     let worker = Service::<Reply>::for_executable(
         WorkerKind::Accounts,
         wrong.accounts,
@@ -314,12 +309,6 @@ impl Drop for LocalFile {
                 "HTTP fixture failed"
             );
         }
-    }
-}
-
-impl LocalFile {
-    fn finish(&mut self) {
-        let _ = self.release.take().unwrap().send(());
     }
 }
 

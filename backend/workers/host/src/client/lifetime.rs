@@ -31,7 +31,7 @@ impl<Reply> Running<Reply> {
                 "embedded worker diagnostics did not close before the drain timeout"
             );
         }
-        let cleanup = scratch.close().and_then(|()| process.check_exit());
+        let cleanup = scratch.close();
         let result = cleanup.map_err(|error| error.to_string());
         let clean = result.is_ok();
         drop(process);

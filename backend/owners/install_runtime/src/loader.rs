@@ -372,8 +372,8 @@ const fn legacy_default_processor_java() -> u32 {
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/backend/workers/installation/src/loader/lifecycle.rs"]
+#[path = "../../../../tests/backend/owners/install_runtime/src/loader/lifecycle.rs"]
 mod lifecycle_tests;
 #[cfg(test)]
-#[path = "../../../../tests/backend/workers/installation/src/loader.rs"]
+#[path = "../../../../tests/backend/owners/install_runtime/src/loader.rs"]
 mod tests;

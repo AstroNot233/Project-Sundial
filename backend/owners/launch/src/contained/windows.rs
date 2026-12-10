@@ -1,8 +1,11 @@
-//! A non-inheritable Job Object contains every writer until it has stopped.
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! A private job that kills every assigned process when it closes.
 
 use std::io;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-use std::process::Child;
+use std::process::{Child, Command};
 
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
@@ -13,16 +16,17 @@ use windows_sys::Win32::System::JobObjects::{
 
 pub(super) struct Tree {
     job: OwnedHandle,
-    attached: bool,
-    terminated: bool,
 }
+
+/// A job holds the tree on Windows, so the command needs no extra flags.
+pub(super) fn isolate(_command: &mut Command) {}
 
 impl Tree {
     #[allow(
         unsafe_code,
         reason = "A fresh unnamed job with null attributes is private and non-inheritable."
     )]
-    pub fn new() -> io::Result<Self> {
+    pub(super) fn new() -> io::Result<Self> {
         let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
         if job.is_null() {
             return Err(io::Error::last_os_error());
@@ -41,53 +45,28 @@ impl Tree {
         if set == 0 {
             return Err(io::Error::last_os_error());
         }
-        Ok(Self {
-            job,
-            attached: false,
-            terminated: false,
-        })
+        Ok(Self { job })
     }
 
     #[allow(
         unsafe_code,
-        reason = "Both job and child handles are live; attachment precedes the first request."
+        reason = "Both the job and child handles are live while the child is assigned."
     )]
-    pub fn attach(&mut self, child: &Child) -> io::Result<()> {
+    pub(super) fn attach(&mut self, child: &Child) -> io::Result<()> {
         let assigned =
             unsafe { AssignProcessToJobObject(self.job.as_raw_handle(), child.as_raw_handle()) };
         if assigned == 0 {
             return Err(io::Error::last_os_error());
         }
-        self.attached = true;
-        Ok(())
-    }
-
-    pub fn poll_exit(&mut self, child: &mut Child, stop: bool) -> io::Result<bool> {
-        if !self.attached {
-            return super::single_exit(child, true);
-        }
-        let exited = child.try_wait()?.is_some();
-        if (exited || stop) && !self.terminated {
-            self.stop_job()?;
-        }
-        Ok(exited && self.empty()?)
-    }
-
-    fn stop_job(&mut self) -> io::Result<()> {
-        if !matches!(self.empty(), Ok(true)) {
-            self.terminate()?;
-        }
-        self.terminated = true;
         Ok(())
     }
 
     #[allow(
         unsafe_code,
-        reason = "Terminates only the private job owned by this reaper."
+        reason = "Terminates only the private job this tree owns."
     )]
-    fn terminate(&self) -> io::Result<()> {
-        let result = unsafe { TerminateJobObject(self.job.as_raw_handle(), 1) };
-        if result == 0 {
+    pub(super) fn terminate(&self) -> io::Result<()> {
+        if unsafe { TerminateJobObject(self.job.as_raw_handle(), 1) } == 0 {
             return Err(io::Error::last_os_error());
         }
         Ok(())
@@ -95,11 +74,11 @@ impl Tree {
 
     #[allow(
         unsafe_code,
-        reason = "The job accounting query writes into a correctly sized live buffer."
+        reason = "The accounting query writes into a correctly sized live buffer."
     )]
-    fn empty(&self) -> io::Result<bool> {
+    pub(super) fn is_empty(&self) -> io::Result<bool> {
         let mut stats = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
-        let result = unsafe {
+        let queried = unsafe {
             QueryInformationJobObject(
                 self.job.as_raw_handle(),
                 JobObjectBasicAccountingInformation,
@@ -108,7 +87,7 @@ impl Tree {
                 std::ptr::null_mut(),
             )
         };
-        if result == 0 {
+        if queried == 0 {
             return Err(io::Error::last_os_error());
         }
         Ok(stats.ActiveProcesses == 0)

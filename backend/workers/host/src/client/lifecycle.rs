@@ -7,17 +7,15 @@ use std::sync::{Arc, Mutex};
 pub enum WorkerKind {
     Downloads,
     Accounts,
-    Install,
 }
 
 impl WorkerKind {
-    pub const ALL: [Self; 3] = [Self::Downloads, Self::Accounts, Self::Install];
+    pub const ALL: [Self; 2] = [Self::Downloads, Self::Accounts];
 
     pub const fn code(self) -> u64 {
         match self {
             Self::Downloads => 1,
             Self::Accounts => 2,
-            Self::Install => 5,
         }
     }
 }

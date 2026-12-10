@@ -95,20 +95,6 @@ impl<Reply: DeserializeOwned + Send + 'static> Service<Reply> {
         self.request_observed_traced(data, command, None, None, trace)
     }
 
-    pub(crate) fn with_writer_lock(mut self, lock: Arc<[File]>) -> Self {
-        self.slot.get_mut().expect("worker slot").writer_lock = Some(lock);
-        self
-    }
-
-    pub(crate) fn request_guarded(
-        &self,
-        data: &DataDir,
-        command: impl Serialize,
-        lock: Option<Arc<[File]>>,
-    ) -> Result<Request<Reply>, String> {
-        self.request_observed_traced(data, command, lock, None, None)
-    }
-
     pub(crate) fn request_observed(
         &self,
         data: &DataDir,

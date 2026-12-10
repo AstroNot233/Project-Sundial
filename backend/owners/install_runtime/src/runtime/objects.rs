@@ -225,5 +225,5 @@ fn make_executable(path: &Path) -> Result<(), RuntimeError> {
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/backend/workers/installation/src/runtime/objects.rs"]
+#[path = "../../../../../tests/backend/owners/install_runtime/src/runtime/objects.rs"]
 mod tests;

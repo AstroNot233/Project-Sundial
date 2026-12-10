@@ -67,5 +67,5 @@ async fn acquire(
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/backend/workers/installation/src/loader/installer.rs"]
+#[path = "../../../../../tests/backend/owners/install_runtime/src/loader/installer.rs"]
 mod tests;

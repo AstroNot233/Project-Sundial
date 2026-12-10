@@ -6,15 +6,12 @@ mod download_client;
 #[path = "downloads/progress.rs"]
 mod download_progress;
 pub mod downloads;
-#[path = "workers/installation.rs"]
-pub mod installation;
 
 mod account_client;
 mod bootstrap;
 mod client;
 #[path = "workers/dns.rs"]
 mod dns;
-mod installer_client;
 mod native;
 mod path;
 mod process;

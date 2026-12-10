@@ -10,11 +10,11 @@ use std::path::{Path, PathBuf};
 
 use super::instance_model::{Instance, InstanceId, InstanceRoot};
 use axlauncher_event::ReserveError;
+use axlauncher_install_runtime::session::JavaPaths;
 use axlauncher_launch::{JavaRuntime, SystemJava};
 use axlauncher_observability::{Metrics, metric};
 use axlauncher_state::javas::{self, Javas, JavasError};
 use axlauncher_storage::{DataDir, DataPath, GameAccess, LockError};
-use axlauncher_worker::installation::JavaPaths;
 
 use super::{
     events::DesktopEvents,

@@ -17,7 +17,7 @@ use tracing::Instrument;
 use crate::{Cancellation, Event, Image, Lease, Request, Service, WorkerKind};
 
 use crate::download_progress::Record;
-use crate::downloads::{Command, File, Limits, Reply, Route, Transfer, TransferProgress};
+use crate::downloads::{Command, Limits, Reply, Route, Transfer, TransferProgress};
 
 static LIMITS: LazyLock<Mutex<Limits>> = LazyLock::new(Mutex::default);
 static WORKER: OnceLock<Service<Reply>> = OnceLock::new();
@@ -115,56 +115,6 @@ impl Downloads {
         DownloadLease {
             _lease: WORKER.get().map(Service::hold),
         }
-    }
-
-    pub(crate) fn start_guarded(
-        &self,
-        file: File,
-        writer_lock: Arc<[std::fs::File]>,
-    ) -> Result<(Request<Reply>, Option<Record>), String> {
-        let mut progress = self
-            .progress
-            .as_ref()
-            .map(|progress| progress.begin(file.size()));
-        let result = self.request_guarded(file, writer_lock);
-        if result.is_err()
-            && let Some(progress) = progress.take()
-        {
-            progress.finish(false);
-        }
-        result.map(|request| (request, progress))
-    }
-
-    fn request_guarded(
-        &self,
-        file: File,
-        writer_lock: Arc<[std::fs::File]>,
-    ) -> Result<Request<Reply>, String> {
-        Metrics::global().counter(metric::DOWNLOAD_FILES).inc();
-        let worker = WORKER
-            .get()
-            .ok_or("The embedded download worker is unavailable.")?;
-        worker.request_guarded(
-            &self.data,
-            transfer_command(
-                Transfer::with_file(self.route.clone(), file)
-                    .with_progress(self.progress.is_some()),
-            ),
-            Some(writer_lock),
-        )
-    }
-
-    /// Drain a relayed write to the genuine terminal reply or confirmed process exit.
-    pub(crate) async fn finish_guarded(
-        request: Request<Reply>,
-        cancel: Cancellation,
-        mut progress: Option<Record>,
-    ) -> Result<(), DownloadFailure> {
-        let result = drain_transfer(request, Some(cancel), progress.as_mut()).await;
-        if let Some(progress) = progress {
-            progress.finish(result.is_ok());
-        }
-        result
     }
 }
 

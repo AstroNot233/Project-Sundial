@@ -1,59 +1,74 @@
-use std::cell::Cell;
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Runs one installation in process under the caller's locks.
+//!
+//! The caller supplies the downloader for the current stage, Java
+//! registration and a progress sink; this module owns the install order and
+//! cancellation.
+
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 use axlauncher_download_spi::{DownloadFailure, DownloadJob, ExtraDigest, FileDownloader};
 use axlauncher_install::prepare::{Prepared, Progress};
-use axlauncher_launch::{Java, JavaMode, SystemJava, Target, version};
+use axlauncher_launch::{Java, JavaMode, SystemJava, Target as Platform, version};
 use axlauncher_network::ReqwestNetwork;
 use axlauncher_spi::{LoaderKind, LoaderRequest};
 use axlauncher_storage::{DataDir, DataPath};
-use axlauncher_worker::downloads::File;
-use axlauncher_worker::installation::{Command, JavaPaths, NativePath, Reply};
-use axlauncher_worker::{Callbacks, Cancellation, Responder, serve_with_callbacks};
+use axlauncher_worker::Cancellation;
 
+use crate::runtime::{LocalRuntimeLock, RuntimeLock};
 use crate::{loader, runtime, vanilla};
 
 mod minecraft;
+mod request;
 
-#[allow(
-    unsafe_code,
-    reason = "The launcher resolves a fixed versioned C ABI export."
-)]
-#[unsafe(no_mangle)]
-pub extern "C" fn axlauncher_install_v1() -> i32 {
-    let used = Cell::new(false);
-    serve_with_callbacks(move |command, reply, cancel, callbacks| {
-        let already_used = used.replace(true);
-        handle_once(already_used, command, Relay { reply, callbacks }, cancel)
-    })
-}
+pub use request::{Command, JavaPaths, MinecraftInstall, Target, Update};
 
-async fn handle_once(
-    already_used: bool,
-    command: Command,
-    relay: Relay,
+/// Installs the requested game, loader or Java runtime and returns its version ID.
+///
+/// The game and workspace locks stay held until every file write and
+/// processor tree has finished.
+pub async fn install<D: FileDownloader>(
+    data: &DataDir,
+    mut command: Command,
+    downloader: impl FnMut() -> Result<D, String>,
     cancel: Cancellation,
-) -> Result<(), String> {
-    if already_used {
-        return Err("An installation worker handles only one request.".into());
+    register: impl FnMut(PathBuf, u32) -> Result<JavaPaths, String>,
+    report: impl FnMut(Update),
+) -> Result<String, String> {
+    let _locks = command.lock(data)?;
+    let host = Host {
+        downloader: RefCell::new(Box::new(downloader)),
+        register: RefCell::new(Box::new(register)),
+        report: RefCell::new(Box::new(report)),
+    };
+    run(data.clone(), command, host, &cancel).await
+}
+
+type Downloader<'a, D> = Box<dyn FnMut() -> Result<D, String> + 'a>;
+type Register<'a> = Box<dyn FnMut(PathBuf, u32) -> Result<JavaPaths, String> + 'a>;
+type Report<'a> = Box<dyn FnMut(Update) + 'a>;
+
+/// The caller's ports for downloads, Java registration and progress.
+struct Host<'a, D> {
+    downloader: RefCell<Downloader<'a, D>>,
+    register: RefCell<Register<'a>>,
+    report: RefCell<Report<'a>>,
+}
+
+impl<D> Host<'_, D> {
+    fn update(&self, update: Update) {
+        (self.report.borrow_mut())(update);
     }
-    let reply = relay.reply;
-    let resolved = install(command, relay, &cancel).await?;
-    reply.send(Reply::Resolved(resolved))
-}
 
-struct Relay {
-    reply: Responder<Reply>,
-    callbacks: Callbacks,
-}
-
-impl Relay {
     fn progress(&self, progress: Progress) {
-        let _ = self.reply.send(Reply::Progress(progress));
+        self.update(Update::Progress(progress));
     }
 
     fn cancelled(&self) {
-        let _ = self.reply.send(Reply::Cancelled);
+        self.update(Update::Cancelled);
     }
 
     fn loader_error(&self, error: loader::LoaderInstallError) -> String {
@@ -63,55 +78,54 @@ impl Relay {
         error.to_string()
     }
 
-    async fn register(&self, executable: PathBuf, major: u32) -> Result<JavaPaths, String> {
-        self.callbacks
-            .request::<Result<JavaPaths, String>>(|callback| {
-                self.reply.send(Reply::RegisterJava {
-                    callback,
-                    major,
-                    executable: executable.into(),
-                })
-            })
-            .await?
+    fn register(&self, executable: PathBuf, major: u32) -> Result<JavaPaths, String> {
+        (self.register.borrow_mut())(executable, major)
     }
 }
 
-impl FileDownloader for Relay {
+impl<D: FileDownloader> FileDownloader for Host<'_, D> {
     async fn download(
         &self,
         job: DownloadJob<'_>,
         digest: Option<ExtraDigest>,
     ) -> Result<(), DownloadFailure> {
-        let file = File::new(job, digest).map_err(|error| error.to_string())?;
-        self.callbacks
-            .request::<Result<(), DownloadFailure>>(|callback| {
-                self.reply.send(Reply::Download { callback, file })
-            })
-            .await?
+        let downloader = (self.downloader.borrow_mut())().map_err(DownloadFailure::Other)?;
+        downloader.download(job, digest).await
     }
 }
 
-async fn install(command: Command, relay: Relay, cancel: &Cancellation) -> Result<String, String> {
-    let required_java = command.required_java();
-    let (data, target, (mirrors, dns), concurrency, java, minecraft) =
-        command.into_install().map_err(|error| error.to_string())?;
-    let network =
-        ReqwestNetwork::desktop_with_mirrors(mirrors, dns).map_err(|error| error.to_string())?;
+impl<D> RuntimeLock for Host<'_, D> {
+    type Guard = std::fs::File;
+
+    async fn hold(&self, directory: &Path) -> Result<Self::Guard, runtime::RuntimeError> {
+        LocalRuntimeLock.hold(directory).await
+    }
+}
+
+async fn run<'a, D: FileDownloader>(
+    data: DataDir,
+    command: Command,
+    host: Host<'a, D>,
+    cancel: &'a Cancellation,
+) -> Result<String, String> {
+    let network = ReqwestNetwork::desktop_with_mirrors(command.mirrors, command.dns)
+        .map_err(|error| error.to_string())?;
+    let target = command.target;
     let install = Install {
         data,
         network,
-        relay,
-        concurrency,
+        host,
+        concurrency: command.concurrency,
         cancel,
     };
-    let java = install.java(java);
-    if let Some(major) = required_java {
+    let java = install.java(command.java);
+    if let Some(major) = command.required_java {
         install
             .ensure_java_major(target.game_version(), major, &java)
             .await?;
         return Ok(target.game_version().to_owned());
     }
-    if let Some(stage) = minecraft {
+    if let Some(stage) = command.minecraft {
         return install.minecraft(stage, &target, &java).await;
     }
     let minecraft = target.game_version();
@@ -132,15 +146,15 @@ async fn install(command: Command, relay: Relay, cancel: &Cancellation) -> Resul
     }
 }
 
-struct Install<'a> {
+struct Install<'a, D> {
     data: DataDir,
     network: ReqwestNetwork,
-    relay: Relay,
+    host: Host<'a, D>,
     concurrency: usize,
     cancel: &'a Cancellation,
 }
 
-impl Install<'_> {
+impl<D: FileDownloader> Install<'_, D> {
     fn java(&self, java: JavaPaths) -> SystemJava {
         let (registered, chosen) = java.into_paths();
         SystemJava::for_registered_paths(vec![self.data.path(DataPath::JavaVersions).to_owned()])
@@ -152,12 +166,12 @@ impl Install<'_> {
         let prepared = self
             .cancellable(vanilla::install(
                 &self.network,
-                &self.relay,
+                &self.host,
                 self.data.game(),
                 id,
-                &Target::host(),
+                &Platform::host(),
                 self.concurrency,
-                |progress| self.relay.progress(progress),
+                |progress| self.host.progress(progress),
             ))
             .await?;
         ensure_complete(&prepared)?;
@@ -206,19 +220,19 @@ impl Install<'_> {
             .map_err(|error| error.to_string())?;
         let operation = loader::InstallRequest {
             network: &self.network,
-            downloader: &self.relay,
+            downloader: &self.host,
             loader: &provider,
             java,
             game_root: self.data.game(),
             request,
-            target: &Target::host(),
+            target: &Platform::host(),
             concurrency: self.concurrency,
         };
-        let report = |progress| self.relay.progress(progress);
+        let report = |progress| self.host.progress(progress);
         let installed = match operation.install_cancellable(self.cancel, report).await {
             Err(loader::LoaderInstallError::Java { required }) => {
                 let refreshed = self.provision(required).await?;
-                let _ = self.relay.reply.send(Reply::RetryingAfterJava);
+                self.host.update(Update::RetryingAfterJava);
                 loader::InstallRequest {
                     java: &refreshed,
                     ..operation
@@ -228,7 +242,7 @@ impl Install<'_> {
             }
             result => result,
         }
-        .map_err(|error| self.relay.loader_error(error))?;
+        .map_err(|error| self.host.loader_error(error))?;
         let document =
             axlauncher_launch::chain::load_resolved(self.data.game(), &installed.version_id)
                 .map_err(|error| error.to_string())?;
@@ -238,12 +252,12 @@ impl Install<'_> {
     }
 
     async fn provision(&self, major: u32) -> Result<SystemJava, String> {
-        self.relay.progress(Progress::Java);
+        self.host.progress(Progress::Java);
         self.cancellable(async {
             let ready = runtime::install(
                 &self.network,
-                &self.relay,
-                &self.relay,
+                &self.host,
+                &self.host,
                 self.data.path(DataPath::JavaVersions),
                 major,
                 self.concurrency,
@@ -251,7 +265,7 @@ impl Install<'_> {
             )
             .await
             .map_err(|error| error.to_string())?;
-            let refreshed = self.relay.register(ready.java, major).await?;
+            let refreshed = self.host.register(ready.java, major)?;
             Ok(self.java(refreshed))
         })
         .await
@@ -259,7 +273,7 @@ impl Install<'_> {
 
     fn report_runtime(&self, stage: Progress) {
         if let Progress::Downloading { processed, total } = stage {
-            self.relay
+            self.host
                 .progress(Progress::RuntimeFiles { processed, total });
         }
     }
@@ -271,7 +285,7 @@ impl Install<'_> {
         tokio::select! {
             biased;
             () = self.cancel.cancelled() => {
-                self.relay.cancelled();
+                self.host.cancelled();
                 Err("Installation cancelled.".into())
             }
             result = operation => result,
@@ -286,39 +300,5 @@ fn ensure_complete(prepared: &Prepared) -> Result<(), String> {
             "Could not prepare {} file(s). {first}",
             prepared.failures.len()
         )),
-    }
-}
-
-impl runtime::RuntimeLock for Relay {
-    type Guard = PathBuf;
-
-    fn release(&self, directory: PathBuf) -> Result<(), runtime::RuntimeError> {
-        self.reply
-            .send(Reply::ReleaseRuntime {
-                directory: directory.clone().into(),
-            })
-            .map_err(|reason| runtime::RuntimeError::Write {
-                path: directory,
-                source: std::io::Error::other(reason),
-            })
-    }
-
-    async fn hold(&self, directory: &Path) -> Result<Self::Guard, runtime::RuntimeError> {
-        let path = NativePath::from(directory.to_owned());
-        let failure = |reason| runtime::RuntimeError::Write {
-            path: directory.to_owned(),
-            source: std::io::Error::other(reason),
-        };
-        self.callbacks
-            .request::<Result<(), String>>(|callback| {
-                self.reply.send(Reply::HoldRuntime {
-                    callback,
-                    directory: path.clone(),
-                })
-            })
-            .await
-            .map_err(failure)?
-            .map_err(failure)?;
-        Ok(directory.to_owned())
     }
 }

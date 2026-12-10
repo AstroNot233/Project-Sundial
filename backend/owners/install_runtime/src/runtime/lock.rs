@@ -26,11 +26,29 @@ impl RuntimeLock for LocalRuntimeLock {
     type Guard = File;
 
     async fn hold(&self, directory: &Path) -> Result<Self::Guard, RuntimeError> {
-        axlauncher_worker::installation::lock_runtime(directory)
+        lock_runtime(directory)
             .await
             .map_err(|source| RuntimeError::Write {
                 path: directory.to_owned(),
                 source,
             })
+    }
+}
+
+/// How long a busy runtime lock waits before trying again.
+const LOCK_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// Waits asynchronously for exclusive ownership of managed runtime provisioning.
+pub async fn lock_runtime(directory: &Path) -> std::io::Result<File> {
+    loop {
+        match axlauncher_storage::DirectoryDocument::RuntimeReceipt
+            .lock(directory)
+            .map_err(std::io::Error::from)
+        {
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                tokio::time::sleep(LOCK_RETRY_DELAY).await;
+            }
+            result => return result,
+        }
     }
 }

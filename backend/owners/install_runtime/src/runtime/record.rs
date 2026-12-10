@@ -82,5 +82,5 @@ pub(super) fn matches(directory: &Path, recorded: &Record) -> bool {
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/backend/workers/installation/src/runtime/record.rs"]
+#[path = "../../../../../tests/backend/owners/install_runtime/src/runtime/record.rs"]
 mod tests;

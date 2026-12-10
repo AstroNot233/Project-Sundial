@@ -26,10 +26,11 @@
 use std::ffi::OsString;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 use std::time::Duration;
 
 use axlauncher_launch::classpath;
+use axlauncher_launch::contained::ContainedChild;
 use axlauncher_launch::rules::Target;
 use axlauncher_launch::version::{Processor, Version};
 use axlauncher_storage::{GameDir, sanitize_child_environment};
@@ -135,7 +136,7 @@ async fn execute(
         use std::os::windows::process::CommandExt;
         command.creation_flags(CREATE_NO_WINDOW);
     }
-    let mut child = sanitize_child_environment(&mut command)
+    sanitize_child_environment(&mut command)
         .current_dir(working_directory)
         .arg("-cp")
         .arg(&step.classpath)
@@ -143,18 +144,19 @@ async fn execute(
         .args(&step.args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|source| ProcessorError::Spawn {
-            program: java.to_path_buf(),
-            source,
-        })?;
-
+        .stderr(Stdio::piped());
+    let spawn_error = |source| ProcessorError::Spawn {
+        program: java.to_path_buf(),
+        source,
+    };
+    // The processor tree is contained so no tool outlives the install's file locks.
+    let mut child = ContainedChild::spawn(command).map_err(spawn_error)?;
     let diagnostics = child
-        .stderr
-        .take()
+        .take_stderr()
         .map(|stderr| std::thread::spawn(move || read_diagnostics(stderr)));
     let status = wait(&mut child, cancel).await;
+    child.stop_tree().map_err(spawn_error)?;
+    let status = status.map_err(spawn_error)?;
     let diagnostics = diagnostics
         .and_then(|thread| thread.join().ok())
         .unwrap_or_default();
@@ -182,22 +184,21 @@ fn read_diagnostics(mut stderr: impl Read) -> String {
     String::from_utf8_lossy(&bytes).trim().to_owned()
 }
 
-async fn wait(child: &mut Child, cancel: &Cancellation) -> ExitStatus {
+/// Waits for the processor to exit, or kills its whole tree on cancellation.
+async fn wait(child: &mut ContainedChild, cancel: &Cancellation) -> std::io::Result<ExitStatus> {
     const POLL_INTERVAL: Duration = Duration::from_millis(20);
     loop {
-        match child.try_wait() {
-            Ok(Some(status)) => return status,
-            Ok(None) if cancel.is_pending() => {
-                tokio::select! {
-                    () = tokio::time::sleep(POLL_INTERVAL) => (),
-                    () = cancel.cancelled() => (),
-                }
-                continue;
-            }
-            _ => (),
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
         }
-        let _ = child.kill();
-        tokio::time::sleep(POLL_INTERVAL).await;
+        if !cancel.is_pending() {
+            child.stop_tree()?;
+            continue;
+        }
+        tokio::select! {
+            () = tokio::time::sleep(POLL_INTERVAL) => (),
+            () = cancel.cancelled() => (),
+        }
     }
 }
 
@@ -272,5 +273,5 @@ fn read_main_class(jar: &Path) -> Result<String, ProcessorError> {
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/backend/workers/installation/src/processors.rs"]
+#[path = "../../../../tests/backend/owners/install_runtime/src/processors.rs"]
 mod tests;

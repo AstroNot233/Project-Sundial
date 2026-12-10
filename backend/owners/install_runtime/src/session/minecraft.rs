@@ -3,12 +3,12 @@
 
 use std::path::{Path, PathBuf};
 
+use axlauncher_download_spi::FileDownloader;
 use axlauncher_launch::{SystemJava, Target, Version, chain};
 use axlauncher_spi::{LoaderKind, LoaderProfile, LoaderRequest, LoaderResolution, ModLoader};
 use axlauncher_storage::{
     GameDir, ManagedFile, VersionPath, processor_marker::ProcessorMarker, write_atomic,
 };
-use axlauncher_worker::installation::{MinecraftInstall, Target as InstallTarget};
 
 use crate::{
     loader,
@@ -17,9 +17,9 @@ use crate::{
     vanilla,
 };
 
-use super::{Install, ensure_complete};
+use super::{Install, MinecraftInstall, Target as InstallTarget, ensure_complete};
 
-impl Install<'_> {
+impl<D: FileDownloader> Install<'_, D> {
     pub(super) async fn minecraft(
         &self,
         install: MinecraftInstall,
@@ -69,7 +69,7 @@ impl Install<'_> {
         target: &InstallTarget,
         java: &SystemJava,
     ) -> Result<Version, String> {
-        self.relay
+        self.host
             .progress(axlauncher_install::prepare::Progress::Version);
         let ((mut version, document), profile) =
             self.staged_inputs(placement.tree, target, java).await?;
@@ -111,7 +111,7 @@ impl Install<'_> {
                 .map_err(|error| error.to_string())
         };
         let (vanilla, resolution) = tokio::try_join!(vanilla, resolve)?;
-        self.relay
+        self.host
             .progress(axlauncher_install::prepare::Progress::Loader);
         let profile = self
             .loader_profile(tree, &provider, request, resolution, java)
@@ -126,12 +126,12 @@ impl Install<'_> {
     ) -> Result<(), String> {
         let prepared = prepare_reporting(
             &self.network,
-            &self.relay,
+            &self.host,
             placement,
             version,
             &Target::host(),
             self.concurrency,
-            |progress| self.relay.progress(progress),
+            |progress| self.host.progress(progress),
         )
         .await
         .map_err(|error| error.to_string())?;
@@ -146,7 +146,7 @@ impl Install<'_> {
         build: Option<&str>,
         java: &SystemJava,
     ) -> Result<LoaderProfile, String> {
-        self.relay
+        self.host
             .progress(axlauncher_install::prepare::Progress::Loader);
         let provider = axlauncher_loader::provider(self.network.clone(), kind)
             .map_err(|error| error.to_string())?;
@@ -179,7 +179,7 @@ impl Install<'_> {
     ) -> Result<LoaderProfile, String> {
         let operation = loader::InstallRequest {
             network: &self.network,
-            downloader: &self.relay,
+            downloader: &self.host,
             loader: provider,
             java,
             game_root: tree,
@@ -190,7 +190,7 @@ impl Install<'_> {
         operation
             .profile(resolution)
             .await
-            .map_err(|error| self.relay.loader_error(error))
+            .map_err(|error| self.host.loader_error(error))
     }
 
     async fn minecraft_processors(
@@ -209,7 +209,7 @@ impl Install<'_> {
             }
             Err(error) => return Err(error.to_string()),
         };
-        self.relay
+        self.host
             .progress(axlauncher_install::prepare::Progress::Processors);
         let source = ProcessorSource {
             minecraft: base,
@@ -233,7 +233,7 @@ impl Install<'_> {
             error,
             axlauncher_install::processors::ProcessorError::Cancelled
         ) {
-            self.relay.cancelled();
+            self.host.cancelled();
         }
         error.to_string()
     }
@@ -266,10 +266,10 @@ fn clear_empty_loader_sections(loader: &mut Version) {
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/backend/workers/installation/src/worker/minecraft.rs"]
+#[path = "../../../../../tests/backend/owners/install_runtime/src/session/minecraft.rs"]
 mod tests;
 
-impl Install<'_> {
+impl<D: FileDownloader> Install<'_, D> {
     async fn repair_minecraft(
         &self,
         tree: &GameDir,
@@ -321,7 +321,7 @@ impl Install<'_> {
             && name != target.game_version()
             && path == tree.version_path(target.game_version(), VersionPath::Document)
         {
-            self.relay
+            self.host
                 .progress(axlauncher_install::prepare::Progress::Version);
             vanilla::ensure_version(&self.network, tree, target.game_version()).await?;
         }

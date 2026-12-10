@@ -22,10 +22,6 @@ impl StageDownloader {
         })
     }
 
-    pub(in crate::desktop) fn into_worker(self) -> Downloads {
-        self.0
-    }
-
     pub(in crate::desktop) fn with_cancellation(
         self,
         cancel: axlauncher_worker::Cancellation,

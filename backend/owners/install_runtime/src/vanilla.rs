@@ -88,5 +88,5 @@ pub(crate) async fn fetch_version(
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/backend/workers/installation/src/vanilla.rs"]
+#[path = "../../../../tests/backend/owners/install_runtime/src/vanilla.rs"]
 mod tests;

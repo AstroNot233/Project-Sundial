@@ -7,7 +7,6 @@ use axlauncher_download_spi::{DownloadJob, DownloadMode, ExtraDigest, PackOrigin
 use axlauncher_network::{DnsResolution, MirrorSettings, ReqwestNetwork};
 use serde::{Deserialize, Serialize};
 
-pub(crate) use super::download_client::DownloadLease;
 pub use super::download_client::{Downloads, configure_limits, stats};
 pub(crate) use super::download_client::{close, configure, wait_closed};
 pub use super::download_progress::{ProgressSnapshot, TransferProgress};
@@ -209,14 +208,6 @@ impl File {
             size: self.size,
             mode: self.mode,
         }
-    }
-
-    pub(crate) fn destination(&self) -> &std::path::Path {
-        &self.destination
-    }
-
-    pub(crate) fn size(&self) -> Option<u64> {
-        self.size
     }
 
     pub fn digest(&self) -> Option<ExtraDigest> {

@@ -32,14 +32,6 @@ impl DataRoots {
     pub(crate) fn rebuild(self) -> io::Result<DataDir> {
         DataDir::from_resolved_roots(self.mode, self.data, self.workspace, self.cache, self.temp)
     }
-
-    pub(crate) fn matches(&self, data: &DataDir) -> bool {
-        self.mode == data.mode()
-            && self.data == data.identity()
-            && self.cache == data.path(DataPath::Cache)
-            && self.workspace == data.path(DataPath::Workspace)
-            && self.temp == data.path(DataPath::Temp)
-    }
 }
 
 #[cfg(unix)]

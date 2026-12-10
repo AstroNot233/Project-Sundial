@@ -6,7 +6,7 @@ pub mod runtime;
 pub mod vanilla;
 
 mod processors;
-mod worker;
+pub mod session;
 
 #[cfg(test)]
 use sha1_smol as test_sha1;

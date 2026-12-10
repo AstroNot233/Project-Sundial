@@ -13,19 +13,13 @@ use crate::native::{self, Image, WORKER_ARGUMENT};
 pub struct Images {
     pub downloads: Image,
     pub accounts: Image,
-    pub install: Image,
 }
 
 impl Images {
-    pub const fn new(
-        downloads: &'static [u8],
-        accounts: &'static [u8],
-        install: &'static [u8],
-    ) -> Self {
+    pub const fn new(downloads: &'static [u8], accounts: &'static [u8]) -> Self {
         Self {
             downloads: Image::new(WorkerLibrary::Downloads, downloads),
             accounts: Image::new(WorkerLibrary::Accounts, accounts),
-            install: Image::new(WorkerLibrary::Install, install),
         }
     }
 
@@ -43,19 +37,17 @@ impl Images {
 
     fn configure_services(self, executable: Result<PathBuf, String>) {
         crate::downloads::configure(self.downloads, executable.clone());
-        account_client::configure(self.accounts, executable.clone());
-        crate::installer_client::configure(self.install, executable);
+        account_client::configure(self.accounts, executable);
     }
 
     /// Stops intake for every embedded worker without waiting for reaping.
     pub fn begin_shutdown() -> WorkerShutdown {
         let accounts = account_client::take_workers();
-        let installs = crate::installer_client::close();
         crate::downloads::close();
         for worker in &accounts {
             worker.close();
         }
-        WorkerShutdown { accounts, installs }
+        WorkerShutdown { accounts }
     }
 
     /// Recognizes worker mode before opening a GUI or reading user settings.
@@ -77,7 +69,7 @@ impl Images {
         else {
             return crate::server::startup_failed("invalid worker arguments");
         };
-        let Some(image) = [self.downloads, self.accounts, self.install]
+        let Some(image) = [self.downloads, self.accounts]
             .into_iter()
             .find(|image| image.matches(&kind))
         else {
@@ -90,7 +82,6 @@ impl Images {
 /// Intake already stopped; waits for every process and its scratch files.
 pub struct WorkerShutdown {
     accounts: Vec<Arc<Service<Reply>>>,
-    installs: crate::installer_client::InstallShutdown,
 }
 
 impl WorkerShutdown {
@@ -99,7 +90,6 @@ impl WorkerShutdown {
             worker.close_and_wait();
         }
         crate::downloads::wait_closed();
-        self.installs.reap();
     }
 }
 
