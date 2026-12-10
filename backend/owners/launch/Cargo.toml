@@ -21,7 +21,7 @@ dunce = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tracing = { workspace = true }
-zip = { workspace = true, features = ["default"] }
+zip = { workspace = true, features = ["deflate"] }
 
 [dev-dependencies]
 uuid = { workspace = true }

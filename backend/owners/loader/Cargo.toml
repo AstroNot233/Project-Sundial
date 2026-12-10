@@ -20,7 +20,7 @@ quick-xml = { workspace = true, features = ["serialize"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true, features = ["macros"] }
-zip = { workspace = true, features = ["default"] }
+zip = { workspace = true, features = ["deflate"] }
 
 [lints]
 workspace = true

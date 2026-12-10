@@ -27,7 +27,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true, features = ["macros"] }
 xz2 = { workspace = true, features = ["static"] }
-zip = { workspace = true, features = ["default"] }
+zip = { workspace = true, features = ["deflate"] }
 
 [dev-dependencies]
 axlauncher_download_engine = { workspace = true }

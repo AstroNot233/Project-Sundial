@@ -11,7 +11,6 @@ use axlauncher_content_index::{
 use axlauncher_spi::modrinth::{
     CatalogError, Member, Project, ProjectKey, TeamId, UpdateFilters, Version, VersionType,
 };
-use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 use super::{database, ports::ModrinthCatalog};
 
@@ -274,9 +273,11 @@ pub(crate) fn version(version: Version) -> Result<VersionRecord, CatalogError> {
         .and_then(|file| file.hashes.sha1.as_deref())
         .and_then(|hash| hash.parse().ok());
     let file_name = file.map(|file| file.filename.clone());
-    let published_at = OffsetDateTime::parse(&version.date_published, &Rfc3339)
+    let published_at = version
+        .date_published
+        .parse::<jiff::Timestamp>()
         .map_err(|_| CatalogError::InvalidResponse)?
-        .unix_timestamp_nanos();
+        .as_nanosecond();
     Ok(VersionRecord {
         reference: VersionRef::new(MODRINTH, version.id),
         project: ProjectRef::new(MODRINTH, version.project_id),

@@ -18,9 +18,9 @@ ignored = ["serde_json"]
 axlauncher_attributes = { workspace = true }
 axlauncher_domain = { workspace = true }
 axlauncher_network_spi = { workspace = true }
+jiff = { workspace = true }
 serde = { workspace = true }
 thiserror = { workspace = true }
-time = { workspace = true }
 
 [dev-dependencies]
 serde_json = { workspace = true }
