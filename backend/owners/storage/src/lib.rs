@@ -63,6 +63,20 @@ pub fn remove_database_files(path: &Path) -> io::Result<()> {
 }
 
 mod console_log;
+/// A platform directory a caller-owned save dialog can start from.
+pub fn user_directory() -> io::Result<PathBuf> {
+    let directory = dirs::download_dir()
+        .or_else(dirs::document_dir)
+        .or_else(dirs::home_dir)
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                "Cannot determine the system home directory.",
+            )
+        })?;
+    std::path::absolute(directory)
+}
+
 pub use console_log::open_instance_console_log;
 
 pub use axlauncher_storage_layout::{
@@ -96,10 +110,7 @@ pub fn canonical_game_path(path: &Path) -> io::Result<PathBuf> {
     dunce::canonicalize(path)
 }
 
-pub use axlauncher_storage_layout::{
-    portable::rebase,
-    startup::{launcher_executable, user_directory},
-};
+pub use axlauncher_storage_layout::{portable::rebase, startup::launcher_executable};
 
 /// Replaces `path` with `bytes` by writing a sibling temporary file and renaming
 /// it over the target.
