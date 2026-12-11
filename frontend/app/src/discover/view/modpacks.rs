@@ -16,8 +16,8 @@ use crate::{
     modpacks::catalog_versions::CatalogProject,
 };
 
-use super::super::DiscoverEvent;
 use super::super::project_labels::primary_name;
+use super::super::{DiscoverEvent, provider_label};
 use super::Discover;
 
 impl Discover {
@@ -54,19 +54,28 @@ impl Discover {
     ) -> Button {
         let id = ElementId::Name(
             match version {
-                Some(entry) => format!("catalog-install-pack-version:{}", entry.id),
-                None => format!("catalog-install-pack:{}", project.id),
+                Some(entry) => format!(
+                    "catalog-install-pack-version:{}:{}",
+                    provider_label(project.source),
+                    entry.id
+                ),
+                None => format!(
+                    "catalog-install-pack:{}:{}",
+                    provider_label(project.source),
+                    project.id
+                ),
             }
             .into(),
         );
         let name = primary_name(project, cx).to_owned();
         let pack = CatalogProject {
-            provider: self.provider,
+            provider: project.source,
             project_id: project.id.clone(),
             preferred: version.cloned(),
+            alternatives: project.counterpart.clone(),
             name,
         };
-        if self.provider == Provider::BbsMc {
+        if project.source == Provider::BbsMc {
             return self.bbsmc_download_button(id, pack, cx);
         }
         compact_secondary_button(id, self.paths.is_none(), cx)
@@ -82,10 +91,13 @@ impl Discover {
         project: &ProjectSummary,
         cx: &Context<'_, Self>,
     ) -> Option<AnyElement> {
-        let mut links = self
-            .linked_packs
-            .iter()
-            .filter(|pack| pack.provider == self.provider && pack.project_id == project.id);
+        let mut links = self.linked_packs.iter().filter(|pack| {
+            (pack.provider == project.source && pack.project_id == project.id)
+                || project
+                    .counterpart
+                    .as_ref()
+                    .is_some_and(|(source, id)| pack.provider == *source && pack.project_id == *id)
+        });
         let first = links.next()?;
         let (count, upgrade) = links.fold((1, first.upgrade), |(count, upgrade), link| {
             (count + 1, upgrade.or(link.upgrade))

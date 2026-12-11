@@ -3,32 +3,46 @@
 
 //! Desktop browsing and file identification across the remote content catalogs.
 
-use axlauncher_content_names::NameIndex;
-use std::{collections::BTreeSet, sync::Arc, time::Duration};
-use url::Url;
+use std::time::Duration;
 
 use super::data::DataRoot;
 use super::on_current_runtime;
 
+mod aggregate;
 mod bbsmc;
 mod curseforge;
 pub mod desktop_service;
 mod download;
+pub(in crate::desktop) mod equivalences;
+mod identity;
 pub mod images;
 mod kind;
+mod model;
 mod modrinth;
 mod modrinth_batches;
 pub mod modrinth_service;
-mod search;
+mod names;
+mod sources;
 
+use aggregate::SearchRequest;
 pub use axlauncher_content_catalog::bbsmc::{DownloadSite, ExternalDownload};
 pub use download::{CatalogDownloadError, VersionFile};
 pub use kind::ProjectKind;
+use model::Cursor;
+pub use model::PageCursor;
+pub use model::{
+    Description, DescriptionFormat, Page, ProjectDetails, ProjectSummary, ReleaseChannel,
+    VersionSummary,
+};
+pub use names::LocalSuggestion;
+pub(super) use names::suggestions;
+pub use sources::{SkipReason, SourceStatus};
 
 const PAGE_SIZE: u8 = 16;
+const SOURCE_TIMEOUT: Duration = Duration::from_secs(10);
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(25);
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Provider {
     Modrinth,
     CurseForge,
@@ -59,21 +73,25 @@ impl From<axlauncher_domain::content::Platform> for Provider {
 #[derive(Clone)]
 pub enum Query {
     Search {
+        scope: SearchScope,
         target: Option<SearchTarget>,
         term: String,
-        kind: Option<ProjectKind>,
-        sort: Option<SearchSort>,
+        kind: ProjectKind,
+        order: SearchOrder,
         cursor: Option<PageCursor>,
     },
     Project {
+        provider: Provider,
         key: String,
         kind: Option<ProjectKind>,
     },
     Versions {
+        provider: Provider,
         project_id: String,
         cursor: Option<PageCursor>,
     },
     Match {
+        provider: Provider,
         value: String,
     },
 }
@@ -98,72 +116,27 @@ impl SearchTarget {
     }
 }
 
-/// One bounded project suggestion from the bundled multilingual index.
-pub struct LocalSuggestion {
-    pub name: String,
-    pub project_id: String,
+/// The catalogs selected for a discovery search.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SearchScope {
+    All,
+    Only(Provider),
 }
 
-/// Local name and abbreviation suggestions for one provider.
-pub(super) fn suggestions(
-    paths: Option<&DataRoot>,
-    term: &str,
-    provider: Provider,
-    limit: usize,
-) -> Vec<LocalSuggestion> {
-    if term.trim().is_empty() || term.len() > 512 {
-        return Vec::new();
-    }
-    let Some(platform) = provider.platform() else {
-        return Vec::new();
-    };
-    let Some(names) = cached_names(paths) else {
-        return Vec::new();
-    };
-    names
-        .suggest(term, Some(platform), limit)
-        .into_iter()
-        .map(|hit| LocalSuggestion {
-            name: hit
-                .names()
-                .en()
-                .or(hit.names().zh())
-                .unwrap_or(hit.project().id())
-                .to_owned(),
-            project_id: hit.project().id().to_owned(),
-        })
-        .collect()
-}
-
-fn cached_names(paths: Option<&DataRoot>) -> Option<Arc<NameIndex>> {
-    paths?;
-    match axlauncher_content_names::embedded() {
-        Ok(names) => Some(names),
-        Err(error) => {
-            tracing::warn!(%error, "could not load catalog names");
-            None
+impl SearchScope {
+    pub(super) fn includes(self, provider: Provider) -> bool {
+        match self {
+            Self::All => true,
+            Self::Only(selected) => selected == provider,
         }
     }
 }
 
-/// Explicit ordering for a search. Omit it to sort by downloads.
+/// Ranking for discovery results.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SearchSort {
-    Relevance,
-    Featured,
+pub enum SearchOrder {
+    Automatic,
     Downloads,
-}
-
-impl SearchSort {
-    /// Download count is available in every catalog.
-    pub fn is_supported_by(self, provider: Provider) -> bool {
-        matches!(
-            (self, provider),
-            (Self::Downloads, _)
-                | (Self::Relevance, Provider::Modrinth | Provider::BbsMc)
-                | (Self::Featured, Provider::CurseForge)
-        )
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -171,158 +144,54 @@ pub enum MatchInputError {
     Sha1,
     Fingerprint,
     Unsupported,
+    Unrecognized,
 }
 
 impl Query {
     /// Validates the provider's file identifier before starting a lookup.
-    pub fn match_file(provider: Provider, value: &str) -> Result<Self, MatchInputError> {
+    pub fn match_file(scope: SearchScope, value: &str) -> Result<Self, MatchInputError> {
+        let sha1 = axlauncher_spi::modrinth::HashAlgorithm::Sha1.accepts(value);
+        let fingerprint = value.parse::<u32>().is_ok();
+        let provider = match scope {
+            SearchScope::Only(provider) => provider,
+            SearchScope::All if sha1 => Provider::Modrinth,
+            SearchScope::All if fingerprint => Provider::CurseForge,
+            SearchScope::All => return Err(MatchInputError::Unrecognized),
+        };
         match provider {
             Provider::BbsMc => return Err(MatchInputError::Unsupported),
-            Provider::Modrinth if !axlauncher_spi::modrinth::HashAlgorithm::Sha1.accepts(value) => {
+            Provider::Modrinth if !sha1 => {
                 return Err(MatchInputError::Sha1);
             }
-            Provider::CurseForge if value.parse::<u32>().is_err() => {
+            Provider::CurseForge if !fingerprint => {
                 return Err(MatchInputError::Fingerprint);
             }
             _ => {}
         }
         Ok(Self::Match {
+            provider,
             value: value.to_owned(),
         })
     }
 }
 
-#[derive(Clone)]
-pub struct PageCursor(Cursor, Option<Arc<BTreeSet<String>>>);
-
-impl PageCursor {
-    fn new(cursor: Cursor) -> Self {
-        Self(cursor, None)
-    }
-
-    fn provider_cursor(&self) -> Cursor {
-        self.0
-    }
-
-    fn local_ids(&self) -> Option<&Arc<BTreeSet<String>>> {
-        self.1.as_ref()
-    }
-
-    fn with_local_ids(self, ids: Option<Arc<BTreeSet<String>>>) -> Self {
-        Self(self.0, ids)
-    }
-}
-
-#[derive(Clone, Copy)]
-enum Cursor {
-    Modrinth(u32),
-    CurseForge(super::curseforge::PageRequest),
-    BbsMc(u32),
-}
-
 pub enum Lookup {
     Search {
         page: Page<ProjectSummary>,
-        remote_incomplete: bool,
+        sources: Vec<(Provider, SourceStatus)>,
     },
     Project(Box<ProjectDetails>),
     Versions(Page<VersionSummary>),
     Matches(Vec<VersionSummary>),
 }
 
-#[non_exhaustive]
-pub struct Page<T> {
-    pub items: Vec<T>,
-    pub next: Option<PageCursor>,
-}
-
-#[non_exhaustive]
-#[derive(Clone)]
-pub struct ProjectSummary {
-    pub id: String,
-    pub slug: Option<String>,
-    pub name: String,
-    pub summary: String,
-    pub icon_url: Option<String>,
-    pub kinds: Vec<ProjectKind>,
-    pub name_zh: Option<String>,
-    pub name_en: Option<String>,
-    /// Lifetime downloads as reported by the catalog.
-    pub downloads: Option<u64>,
-    /// When the project last changed, as an RFC 3339 timestamp.
-    pub updated: Option<String>,
-    /// Catalog categories: Modrinth slugs or CurseForge display names.
-    pub categories: Vec<String>,
-}
-
-#[non_exhaustive]
-pub struct ProjectDetails {
-    pub project: ProjectSummary,
-    pub description: Result<Description, String>,
-    pub versions: Result<Page<VersionSummary>, String>,
-}
-
-#[non_exhaustive]
-pub struct Description {
-    pub source: String,
-    pub format: DescriptionFormat,
-    pub base_url: Option<Url>,
-}
-
-#[derive(Clone, Copy)]
-pub enum DescriptionFormat {
-    Markdown,
-    Html,
-}
-
-/// The channel published by a catalog for a version.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ReleaseChannel {
-    Release,
-    Beta,
-    Alpha,
-}
-
-impl From<axlauncher_spi::modrinth::VersionType> for ReleaseChannel {
-    fn from(channel: axlauncher_spi::modrinth::VersionType) -> Self {
-        use axlauncher_spi::modrinth::VersionType;
-        match channel {
-            VersionType::Release => Self::Release,
-            VersionType::Beta => Self::Beta,
-            VersionType::Alpha => Self::Alpha,
-        }
-    }
-}
-
-#[non_exhaustive]
-#[derive(Clone)]
-pub struct VersionSummary {
-    pub id: String,
-    pub project_id: String,
-    pub number: String,
-    pub date: Option<String>,
-    pub channel: Option<ReleaseChannel>,
-    pub game_versions: Vec<String>,
-    pub loaders: Vec<String>,
-    pub files: Vec<VersionFile>,
-    pub(super) external_downloads: Vec<ExternalDownload>,
-}
-
-impl VersionSummary {
-    /// Links that let the browser download an archive for the selected version.
-    pub fn external_downloads(&self) -> &[ExternalDownload] {
-        &self.external_downloads
-    }
-}
-
 pub(super) fn read_lookup(
     paths: Option<DataRoot>,
-    provider: Provider,
     query: Query,
     cancelled: impl Future<Output = ()>,
 ) -> Result<Lookup, String> {
     on_current_runtime(async {
-        let request = read_provider(paths.as_ref(), provider, query);
+        let request = read(paths.as_ref(), query);
         tokio::select! {
             biased;
             () = cancelled => Err("Lookup cancelled.".into()),
@@ -334,19 +203,57 @@ pub(super) fn read_lookup(
     .map_err(|error| error.to_string())?
 }
 
-pub(super) async fn read_provider(
-    paths: Option<&DataRoot>,
-    provider: Provider,
-    query: Query,
-) -> Result<Lookup, String> {
-    let names = provider.platform().and_then(|_| cached_names(paths));
-    let empty = NameIndex::default();
-    let names = names.as_deref().unwrap_or(&empty);
+pub(super) async fn read(paths: Option<&DataRoot>, query: Query) -> Result<Lookup, String> {
+    let provider = match query {
+        Query::Search {
+            scope,
+            target,
+            term,
+            kind,
+            order,
+            cursor,
+        } => {
+            let request = SearchRequest {
+                scope,
+                target,
+                term,
+                kind,
+                order,
+            };
+            return aggregate::search(request, cursor, paths).await;
+        }
+        Query::Project { provider, .. }
+        | Query::Versions { provider, .. }
+        | Query::Match { provider, .. } => provider,
+    };
+    let names = matches!(query, Query::Project { .. })
+        .then(|| names::cached_names(paths))
+        .flatten();
+    let pairs = identity::PairMap::from_names(names.as_deref());
     let mut result = match provider {
-        Provider::Modrinth => modrinth::query(paths.map(|paths| &paths.0), names, query).await,
-        Provider::CurseForge => curseforge::query(names, query).await,
-        Provider::BbsMc => return bbsmc::query(query).await,
+        Provider::Modrinth => modrinth::query(paths.map(|paths| &paths.0), &pairs, query).await,
+        Provider::CurseForge => curseforge::query(&pairs, query).await,
+        Provider::BbsMc => bbsmc::query(query).await,
     }?;
-    search::describe(names, provider, &mut result);
+    if let Lookup::Project(details) = &mut result
+        && let Some(names) = names
+    {
+        names::describe_project(&names, &mut details.project);
+        if let Some(counterpart) = &mut details.counterpart {
+            names::describe_project(&names, counterpart);
+        }
+    }
     Ok(result)
+}
+
+async fn lookup_summary(provider: Provider, id: &str) -> Result<ProjectSummary, String> {
+    match provider {
+        Provider::Modrinth => modrinth::summary(id)
+            .await
+            .map_err(|error| error.to_string()),
+        Provider::CurseForge => curseforge::summary(id)
+            .await
+            .map_err(|error| error.to_string()),
+        Provider::BbsMc => Err("BBSMC has no counterpart.".into()),
+    }
 }

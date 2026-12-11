@@ -3,7 +3,7 @@
 
 //! Content types supported by the desktop catalog.
 
-use super::Provider;
+use super::{Provider, SearchScope};
 use axlauncher_domain::ResourceKind;
 
 /// A kind of downloadable Minecraft project in a content catalog.
@@ -43,12 +43,24 @@ impl ProjectKind {
         })
     }
 
-    /// The content types that the selected provider can search.
-    pub fn for_provider(provider: Provider) -> impl Iterator<Item = Self> {
-        KINDS.into_iter().filter(move |kind| match provider {
-            Provider::Modrinth => kind.modrinth_type().is_some(),
-            Provider::CurseForge => true,
-            Provider::BbsMc => *kind == Self::Modpack,
+    /// The sources that offer this type of project, in search tie-break order.
+    pub fn providers(self) -> &'static [Provider] {
+        use Provider::{BbsMc, CurseForge, Modrinth};
+        match self {
+            Self::Modpack => &[Modrinth, CurseForge, BbsMc],
+            Self::Mod | Self::ResourcePack | Self::Shader | Self::DataPack | Self::Plugin => {
+                &[Modrinth, CurseForge]
+            }
+            Self::World | Self::Customization | Self::AddOn => &[CurseForge],
+        }
+    }
+
+    /// The project types available in the selected search scope.
+    pub fn for_scope(scope: SearchScope) -> impl Iterator<Item = Self> {
+        KINDS.into_iter().filter(move |kind| {
+            kind.providers()
+                .iter()
+                .any(|&provider| scope.includes(provider))
         })
     }
 

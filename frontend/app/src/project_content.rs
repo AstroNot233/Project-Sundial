@@ -4,7 +4,7 @@
 use axlauncher_content_render::{ContentDocument, ContentRenderer, ContentType, ImageFetchError};
 use axlauncher_core::desktop::content::OperationError;
 use axlauncher_core::desktop::content_catalog::{
-    Description, DescriptionFormat, images::project_image,
+    Description, DescriptionFormat, Provider, images::project_image,
 };
 use axlauncher_ui::App;
 
@@ -47,5 +47,13 @@ pub(crate) fn operation_error_key(error: OperationError) -> &'static str {
         OperationError::Unresolved => "content-cart.unresolved",
         OperationError::TargetExists => "content-index.target-exists",
         OperationError::Closed | OperationError::Runtime => "content-index.operation-failed",
+    }
+}
+
+pub(crate) fn provider_label(provider: Provider) -> &'static str {
+    match provider {
+        Provider::Modrinth => "Modrinth",
+        Provider::CurseForge => "CurseForge",
+        Provider::BbsMc => "BBSMC",
     }
 }

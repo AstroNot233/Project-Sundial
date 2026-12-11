@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use axlauncher_core::desktop::content_catalog::{
-    ProjectKind, ProjectSummary, ReleaseChannel, VersionFile, VersionSummary,
+    ProjectKind, ProjectSummary, Provider, ReleaseChannel, VersionFile, VersionSummary,
 };
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
@@ -25,10 +25,10 @@ impl Discover {
     pub(super) fn render_versions(
         &self,
         versions: &[VersionSummary],
-        matches: bool,
+        matched_source: Option<Provider>,
         cx: &Context<'_, Self>,
     ) -> impl IntoElement + use<> {
-        let empty_key = if matches {
+        let empty_key = if matched_source.is_some() {
             "discover.no-match"
         } else {
             "discover.no-versions"
@@ -42,7 +42,7 @@ impl Discover {
                 versions
                     .iter()
                     .enumerate()
-                    .map(|(index, version)| self.version_row(index, version, matches, cx)),
+                    .map(|(index, version)| self.version_row(index, version, matched_source, cx)),
             )
     }
 
@@ -50,10 +50,10 @@ impl Discover {
         &self,
         index: usize,
         version: &VersionSummary,
-        matches: bool,
+        matched_source: Option<Provider>,
         cx: &Context<'_, Self>,
     ) -> impl IntoElement + use<> {
-        let modpack = self.modpack_version_project(matches);
+        let modpack = self.modpack_version_project(matched_source.is_some());
         let kind = ListRowKind::Content;
         let title = h_flex()
             .gap_1p5()
@@ -75,7 +75,7 @@ impl Discover {
                 }),
             );
         let meta = version_metadata(version, cx);
-        let action = self.version_action(version, matches, modpack, cx);
+        let action = self.version_action(version, matched_source, modpack, cx);
         list_row(
             ElementId::from((ElementId::from("catalog-version-row"), version.id.clone())),
             kind,
@@ -97,16 +97,17 @@ impl Discover {
     fn version_action(
         &self,
         version: &VersionSummary,
-        matches: bool,
+        matched_source: Option<Provider>,
         modpack: Option<&ProjectSummary>,
         cx: &Context<'_, Self>,
     ) -> Option<Button> {
         if let Some(project) = modpack {
             return Some(self.pack_install_button(project, Some(version), cx));
         }
-        matches.then(|| {
+        matched_source.map(|source| {
             self.project_button(
                 "catalog-match-project",
+                source,
                 &version.id,
                 &version.project_id,
                 cx,

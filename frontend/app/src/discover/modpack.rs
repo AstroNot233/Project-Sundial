@@ -30,7 +30,7 @@ impl Discover {
 
     pub(super) fn modpack_view(&self, cx: &App) -> bool {
         self.instance_search().is_none()
-            && (self.kind(cx) == Some(ProjectKind::Modpack)
+            && (self.kind(cx) == ProjectKind::Modpack
                 || matches!(&self.output, Some(Output::Project(output)) if output.project.kinds.contains(&ProjectKind::Modpack)))
     }
 }

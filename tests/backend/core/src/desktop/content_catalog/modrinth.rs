@@ -7,8 +7,8 @@ use super::*;
 fn data_pack_filter_survives_pagination_as_a_project_type_facet() {
     let request = search_request(
         "terralith".into(),
-        Some(ProjectKind::DataPack),
-        Some(SearchSort::Downloads),
+        ProjectKind::DataPack,
+        SearchOrder::Downloads,
         None,
         16,
     )
@@ -34,8 +34,8 @@ fn instance_search_requires_the_exact_version_and_any_supported_loader() {
     ));
     let request = search_request(
         "example".into(),
-        Some(ProjectKind::Mod),
-        None,
+        ProjectKind::Mod,
+        SearchOrder::Automatic,
         Some(&target),
         0,
     )
@@ -101,9 +101,8 @@ fn local_alias_requires_game_and_loader_on_the_same_release() {
     ));
 }
 
-#[test]
-fn search_projection_uses_all_returned_types_when_present() {
-    let project = project_hit(ProjectHit {
+fn project_fixture() -> ProjectHit {
+    ProjectHit {
         project_id: "P1OZGk5p".into(),
         slug: "test-plugin".into(),
         title: "Test Plugin".into(),
@@ -120,6 +119,49 @@ fn search_projection_uses_all_returned_types_when_present() {
         featured_gallery: None,
         display_categories: Vec::new(),
         versions: Vec::new(),
-    });
+    }
+}
+
+#[test]
+fn search_projection_uses_all_returned_types_when_present() {
+    let project = project_hit(project_fixture(), Provider::Modrinth);
     assert_eq!(project.kinds, [ProjectKind::Plugin]);
+}
+
+#[tokio::test]
+async fn counterpart_metadata_is_loaded_for_the_exact_provider_and_its_own_downloads() {
+    use axlauncher_domain::content::{Platform, ProjectRef};
+
+    let mut project = project_hit(project_fixture(), Provider::Modrinth);
+    let pairs = PairMap::from_pairs(&[(
+        ProjectRef::new(Platform::Modrinth, &project.id),
+        ProjectRef::new(Platform::CurseForge, 42),
+    )]);
+    project.identify(&pairs);
+    let reference = project.source_ref();
+    let other = pairs
+        .details(&reference, async |source, id| {
+            assert_eq!(source, Provider::CurseForge);
+            assert_eq!(id, "42");
+            let mut hit = project_fixture();
+            hit.project_id = id.to_owned();
+            hit.downloads = 940;
+            Ok(project_hit(hit, source))
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        project.counterpart,
+        Some((Provider::CurseForge, "42".into()))
+    );
+    assert_eq!(project.downloads, Some(0));
+    assert_eq!(other.downloads, Some(940));
+    assert!(
+        pairs
+            .details(&reference, async |_, _| Err::<ProjectSummary, _>(
+                "unavailable".into()
+            ))
+            .await
+            .is_none()
+    );
 }

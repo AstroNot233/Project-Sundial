@@ -191,11 +191,23 @@ fn install_section(plan: &ContentPlan, cx: &App) -> Option<AnyElement> {
                 .notes()
                 .iter()
                 .filter(|note| &note.project == project)
-                .map(|note| match note.kind {
-                    PlanNoteKind::PreRelease => tr(cx, "content-cart.prerelease"),
-                    PlanNoteKind::PinnedFallback => tr(cx, "content-cart.pinned-fallback"),
+                .map(|note| match &note.kind {
+                    PlanNoteKind::PreRelease => tr(cx, "content-cart.prerelease").to_owned(),
+                    PlanNoteKind::PinnedFallback => {
+                        tr(cx, "content-cart.pinned-fallback").to_owned()
+                    }
+                    PlanNoteKind::SourceFallback { .. } => {
+                        let source = project
+                            .platform()
+                            .map(|platform| crate::project_content::provider_label(platform.into()))
+                            .unwrap_or_default();
+                        crate::i18n::interpolate(
+                            tr(cx, "content-cart.source-fallback"),
+                            &[("source", source)],
+                        )
+                    }
                 });
-            let detail = std::iter::once(version)
+            let detail = std::iter::once(version.to_owned())
                 .chain(detail)
                 .collect::<Vec<_>>()
                 .join(tr(cx, "discover.list-separator"));
@@ -235,9 +247,25 @@ fn unresolved_section(plan: &ContentPlan, cx: &App) -> Option<AnyElement> {
                 .map(|project| display_name(plan, project))
                 .or(version)
                 .unwrap_or_else(|| tr(cx, "content-cart.unknown"));
-            Some(item_row(id, name, tr(cx, key), cx))
+            Some(item_row(id, name, &unresolved_detail(item, key, cx), cx))
         }),
         cx,
+    )
+}
+
+fn unresolved_detail(
+    item: &axlauncher_core::desktop::content::Unresolved,
+    key: &'static str,
+    cx: &App,
+) -> String {
+    let reason = tr(cx, key);
+    let Some(platform) = item.unavailable_fallback else {
+        return reason.to_owned();
+    };
+    let source = crate::project_content::provider_label(platform.into());
+    crate::i18n::interpolate(
+        tr(cx, "content-cart.fallback-unavailable"),
+        &[("reason", reason), ("source", source)],
     )
 }
 

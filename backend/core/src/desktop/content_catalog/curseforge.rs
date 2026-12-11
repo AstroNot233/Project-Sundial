@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use axlauncher_content_names::NameIndex;
 use axlauncher_spi::curseforge::FileReleaseType;
 use url::Url;
 
@@ -11,48 +10,22 @@ use super::super::curseforge::{
 };
 use super::{
     Cursor, Description, DescriptionFormat, Lookup, PAGE_SIZE, Page, PageCursor, ProjectDetails,
-    ProjectKind, ProjectSummary, Query, ReleaseChannel, SearchSort, SearchTarget, VersionFile,
-    VersionSummary,
+    ProjectKind, ProjectSummary, Provider, Query, ReleaseChannel, SearchOrder, SearchTarget,
+    VersionFile, VersionSummary, identity::PairMap, lookup_summary, model::SourceWindow,
 };
 
-pub(super) async fn query(names: &NameIndex, query: Query) -> Result<Lookup, String> {
+pub(super) async fn query(pairs: &PairMap, query: Query) -> Result<Lookup, String> {
     match query {
-        Query::Search {
-            term,
-            target,
-            kind,
-            sort,
-            cursor,
-        } => {
-            return super::search::merge(
-                names,
-                super::Provider::CurseForge,
-                term,
-                sort,
-                cursor,
-                |term, cursor| async {
-                    search(
-                        term,
-                        kind,
-                        sort,
-                        target.as_ref(),
-                        page_request(cursor).map_err(|_| CatalogError::InvalidRequest)?,
-                    )
-                    .await
-                },
-                |ids| local_projects(ids, kind, target.as_ref()),
-            )
-            .await;
-        }
-        Query::Project { key, kind } => project(&key, kind)
+        Query::Search { .. } => return Err("Expected a CurseForge project or file lookup.".into()),
+        Query::Project { key, kind, .. } => project(pairs, &key, kind)
             .await
             .map(|item| Lookup::Project(Box::new(item))),
-        Query::Versions { project_id, cursor } => {
-            versions(parse_id(&project_id)?, page_request(cursor)?)
-                .await
-                .map(Lookup::Versions)
-        }
-        Query::Match { value } => match_files(parse_fingerprint(&value)?)
+        Query::Versions {
+            project_id, cursor, ..
+        } => versions(parse_id(&project_id)?, page_request(cursor)?)
+            .await
+            .map(Lookup::Versions),
+        Query::Match { value, .. } => match_files(parse_fingerprint(&value)?)
             .await
             .map(Lookup::Matches),
     }
@@ -62,49 +35,44 @@ pub(super) async fn query(names: &NameIndex, query: Query) -> Result<Lookup, Str
 fn page_request(cursor: Option<PageCursor>) -> Result<PageRequest, String> {
     match cursor.as_ref().map(PageCursor::provider_cursor) {
         None => PageRequest::new(0, PAGE_SIZE).map_err(|error| error.to_string()),
-        Some(Cursor::CurseForge(page)) => Ok(page),
+        Some(Some(Cursor::CurseForge(page))) => Ok(page),
         Some(_) => Err("The page belongs to a different catalog.".into()),
     }
 }
 
-async fn search(
+pub(super) async fn search_window(
     term: String,
-    kind: Option<ProjectKind>,
-    sort: Option<SearchSort>,
+    kind: ProjectKind,
     target: Option<&SearchTarget>,
+    order: SearchOrder,
     page: PageRequest,
-) -> Result<Page<ProjectSummary>, CatalogError> {
-    let request = Search::new(term, page)?;
-    let request = match kind {
-        Some(kind) => request.with_class(kind.curseforge_class())?,
-        None => request,
-    };
+) -> Result<SourceWindow, CatalogError> {
+    let request = Search::new(term, page)?.with_class(kind.curseforge_class())?;
     let request = match target {
         Some(target) => request
             .with_game_version(target.minecraft())?
             .with_loaders(target.curseforge_loaders())?,
         None => request,
     };
-    let request = match sort {
-        Some(SearchSort::Featured) => {
-            request.with_sort(CurseForgeSort::Featured, SortOrder::Descending)
-        }
-        Some(SearchSort::Downloads) => {
-            request.with_sort(CurseForgeSort::TotalDownloads, SortOrder::Descending)
-        }
-        Some(SearchSort::Relevance) => return Err(CatalogError::InvalidRequest),
-        None => request,
+    let sort = match order {
+        SearchOrder::Automatic => CurseForgeSort::Popularity,
+        SearchOrder::Downloads => CurseForgeSort::TotalDownloads,
     };
-    let page = DesktopCurseForge.search(request).await?;
-    Ok(Page {
-        next: page
-            .next_request()
-            .map(|page| PageCursor::new(Cursor::CurseForge(page))),
+    let page = DesktopCurseForge
+        .search(request.with_sort(sort, SortOrder::Descending))
+        .await?;
+    let next = page.next_request().map(Cursor::CurseForge);
+    Ok(SourceWindow {
+        next,
         items: page.into_items().into_iter().map(project_summary).collect(),
     })
 }
 
-async fn project(key: &str, kind: Option<ProjectKind>) -> Result<ProjectDetails, CatalogError> {
+async fn project(
+    pairs: &PairMap,
+    key: &str,
+    kind: Option<ProjectKind>,
+) -> Result<ProjectDetails, CatalogError> {
     let project = match key.parse::<u32>() {
         Ok(id) => DesktopCurseForge.get_mod(id).await?,
         Err(_) => {
@@ -113,17 +81,23 @@ async fn project(key: &str, kind: Option<ProjectKind>) -> Result<ProjectDetails,
                 .await?
         }
     };
-    let (description, versions) = tokio::join!(
-        DesktopCurseForge.description(project.id),
-        versions(project.id, PageRequest::new(0, PAGE_SIZE)?)
-    );
+    let project_id = project.id;
     let base_url = project
         .links
         .website_url
         .as_deref()
         .and_then(|url| Url::parse(url).ok());
+    let mut project = project_summary(project);
+    project.identify(pairs);
+    let reference = project.source_ref();
+    let (description, versions, counterpart) = tokio::join!(
+        DesktopCurseForge.description(project_id),
+        versions(project_id, PageRequest::new(0, PAGE_SIZE)?),
+        pairs.details(&reference, lookup_summary),
+    );
     Ok(ProjectDetails {
-        project: project_summary(project),
+        project,
+        counterpart,
         description: description
             .map(|source| Description {
                 source,
@@ -133,6 +107,11 @@ async fn project(key: &str, kind: Option<ProjectKind>) -> Result<ProjectDetails,
             .map_err(|error| error.to_string()),
         versions: versions.map_err(|error| error.to_string()),
     })
+}
+
+pub(super) async fn summary(id: &str) -> Result<ProjectSummary, CatalogError> {
+    let id = id.parse().map_err(|_| CatalogError::InvalidRequest)?;
+    DesktopCurseForge.get_mod(id).await.map(project_summary)
 }
 
 async fn versions(
@@ -179,6 +158,8 @@ fn parse_fingerprint(value: &str) -> Result<u32, String> {
 
 fn project_summary(project: Mod) -> ProjectSummary {
     ProjectSummary {
+        source: Provider::CurseForge,
+        counterpart: None,
         id: project.id.to_string(),
         slug: Some(project.slug),
         name: project.name,
@@ -206,11 +187,11 @@ fn project_summary(project: Mod) -> ProjectSummary {
     }
 }
 
-async fn local_projects(
+pub(super) async fn local_projects(
     ids: Vec<String>,
-    kind: Option<ProjectKind>,
+    kind: ProjectKind,
     target: Option<&SearchTarget>,
-) -> Result<Vec<super::search::LocalProject>, CatalogError> {
+) -> Result<Vec<ProjectSummary>, CatalogError> {
     let ids = ids
         .into_iter()
         .filter_map(|id| id.parse().ok())
@@ -219,14 +200,10 @@ async fn local_projects(
     Ok(projects
         .into_iter()
         .filter(|project| {
-            kind.is_none_or(|kind| project.class_id == Some(kind.curseforge_class()))
+            project.class_id == Some(kind.curseforge_class())
                 && target.is_none_or(|target| matches_target(project, target))
         })
-        .map(|project| super::search::LocalProject {
-            downloads: project.download_count.unwrap_or_default(),
-            featured: project.is_featured.unwrap_or(false),
-            summary: project_summary(project),
-        })
+        .map(project_summary)
         .collect())
 }
 

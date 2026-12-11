@@ -10,7 +10,7 @@ use axlauncher_core::desktop::{
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     App, AppContext, Context, DesignIcon, DialogFooter, Div, Entity, Icon, IconName, InputState,
-    NoteTone, Window, WindowExt, cart_field, cart_note, list_meta, open_quiet_dialog,
+    NoteTone, QuietTabs, Window, WindowExt, cart_field, cart_note, list_meta, open_quiet_dialog,
     primary_button, secondary_button, text_input, v_flex,
 };
 
@@ -21,6 +21,7 @@ use super::{
     install_folder::{self, TakenFolders},
 };
 use crate::i18n::{interpolate, tr};
+use crate::project_content::provider_label;
 
 pub(crate) struct CatalogInstall {
     pub(crate) pack: DiscoverPack,
@@ -69,6 +70,7 @@ struct CatalogForm {
     destination: Destination,
     folders: TakenFolders,
     versions: Entity<CatalogVersions>,
+    alternative_versions: Option<Entity<CatalogVersions>>,
     attempts: Entity<ModpackAttempts>,
     submission_error: Option<String>,
     submitted: bool,
@@ -98,6 +100,7 @@ impl CatalogForm {
             destination,
             folders: location.folders,
             versions,
+            alternative_versions: None,
             attempts,
             submission_error: None,
             submitted: false,
@@ -118,6 +121,7 @@ impl CatalogForm {
                 self.project.name.clone(),
                 cx,
             ))
+            .children(self.sources(cx))
             .child(self.versions.clone())
             .child(cart_field(
                 tr(cx, "instances.create.destination"),
@@ -146,6 +150,52 @@ impl CatalogForm {
                     .as_ref()
                     .map(|error| error_note(error.clone(), cx)),
             )
+    }
+
+    fn sources(&self, cx: &Context<'_, Self>) -> Option<Div> {
+        let current = self.project.provider;
+        let (other, _) = self.project.alternatives.as_ref()?;
+        let mut providers = [current, *other];
+        providers.sort();
+        let selected = usize::from(current > *other);
+        let tabs = providers
+            .into_iter()
+            .fold(
+                QuietTabs::segmented("modpack-install-source"),
+                |tabs, provider| tabs.tab(None, provider_label(provider)),
+            )
+            .selected_index(selected)
+            .on_change(cx.listener(Self::select_source));
+        Some(cart_field(tr(cx, "discover.source"), tabs, cx))
+    }
+
+    fn select_source(&mut self, index: &usize, _: &mut Window, cx: &mut Context<'_, Self>) {
+        if self
+            .project
+            .alternatives
+            .as_ref()
+            .is_some_and(|(source, _)| *index == usize::from(self.project.provider > *source))
+        {
+            return;
+        }
+        let Some((provider, id)) = self.project.alternatives.take() else {
+            return;
+        };
+        let previous = (
+            std::mem::replace(&mut self.project.provider, provider),
+            std::mem::replace(&mut self.project.project_id, id),
+        );
+        self.project.alternatives = Some(previous);
+        self.project.preferred = None;
+        self.submission_error = None;
+        let versions = self.alternative_versions.take().unwrap_or_else(|| {
+            let versions = self.versions.read(cx).for_project(&self.project);
+            let versions = cx.new(|_| versions);
+            versions.update(cx, CatalogVersions::load);
+            versions
+        });
+        self.alternative_versions = Some(std::mem::replace(&mut self.versions, versions));
+        cx.refresh_windows();
     }
 
     fn folder(&self, cx: &App) -> Result<String, String> {

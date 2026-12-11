@@ -296,7 +296,7 @@ fn seed_discover_identities(
     let hash = record.primary_sha1.clone().unwrap();
     cache_identified_archive(&index, record, hash.clone());
     let mut forge = record.clone();
-    // Ambiguous historical pairs must not hide a direct match for the current file.
+    // The last verified file match identifies the installed artifact.
     for id in [18, 19] {
         forge.reference = VersionRef::new(Platform::CurseForge, id);
         forge.project = ProjectRef::new(Platform::CurseForge, id);

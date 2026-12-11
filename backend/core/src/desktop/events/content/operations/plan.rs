@@ -341,7 +341,7 @@ async fn inventory<F: Future<Output = Result<(), ContentError>>>(
         .zip(matches)
         .filter_map(|(file, matched)| Some(installed_file(file, matched?)))
         .collect();
-    let pairs = super::super::equivalences::project_pairs(data).map_err(plan_error)?;
+    let pairs = crate::desktop::content_catalog::equivalences::project_pairs();
     Ok((basis, InstalledSet(installed), pairs))
 }
 

@@ -13,7 +13,8 @@ use axlauncher_ui::{
     search_input, secondary_button, toolbar_divider, toolbar_surface,
 };
 
-use super::{Discover, Mode, PROVIDERS, Provider, SearchSort, sort_options, tr};
+use super::scope::{SCOPES, scope_label};
+use super::{Discover, Mode, Provider, SearchOrder, SearchScope, sort_options, tr};
 
 /// Horizontal inset of the catalog toolbar.
 const TOOLBAR_INSET: axlauncher_ui::Pixels = axlauncher_ui::px(24.);
@@ -55,7 +56,7 @@ impl Discover {
         }
         compact_select(
             &self.kind_picker,
-            self.mode == Mode::Match || self.provider == Provider::BbsMc,
+            self.mode == Mode::Match || self.lookup_scope() == SearchScope::Only(Provider::BbsMc),
             cx,
         )
         .id("catalog-kind")
@@ -106,34 +107,38 @@ impl Discover {
     }
 
     fn render_provider(&self, cx: &Context<'_, Self>) -> AnyElement {
-        let current = provider_label(self.provider);
+        let selected = self.lookup_scope();
+        let current = scope_label(selected, cx);
         let source = tr(cx, "discover.source");
-        let selected = self.provider;
-        let providers = PROVIDERS.map(|provider| self.supports_provider(provider));
-        let select: Rc<IndexSelection> = Rc::new(cx.listener(Self::select_provider));
+        let scopes = SCOPES.map(|scope| self.supports_scope(scope));
+        let select: Rc<IndexSelection> = Rc::new(cx.listener(Self::select_scope));
         quiet_dropdown(
             filter_button("catalog-source", IconName::ChevronDown, cx)
-                .label(format!("{source} {current}"))
+                .label(if selected == SearchScope::All {
+                    current.to_owned()
+                } else {
+                    format!("{source} {current}")
+                })
                 .accessibility_label(format!("{source} · {current}")),
             Anchor::TopRight,
             false,
-            move |menu, _, cx| provider_menu(menu, selected, providers, &select, cx),
+            move |menu, _, cx| scope_menu(menu, selected, scopes, &select, cx),
         )
     }
 
     fn render_sort(&self, cx: &Context<'_, Self>) -> AnyElement {
-        let current = sort_options(self.provider)
-            .find(|(sort, _)| *sort == self.sort)
+        let current = sort_options()
+            .find(|(sort, _)| *sort == self.order)
             .map_or("discover.sort.automatic", |(_, key)| key);
         let sort = tr(cx, "discover.sort.label");
         let label = format!("{sort} {}", tr(cx, current));
-        let (provider, selected) = (self.provider, self.sort);
+        let selected = self.order;
         let select: Rc<IndexSelection> = Rc::new(cx.listener(Self::select_sort));
         quiet_dropdown(
             filter_button("catalog-sort", IconName::ChevronDown, cx).label(label),
             Anchor::TopLeft,
             false,
-            move |menu, _, cx| sort_menu(menu, provider, selected, &select, cx),
+            move |menu, _, cx| sort_menu(menu, selected, &select, cx),
         )
     }
 
@@ -164,38 +169,30 @@ impl Discover {
     }
 
     fn input_label(&self) -> &'static str {
-        match (self.mode, self.provider) {
+        match (self.mode, self.scope) {
             (Mode::Search, _) => "discover.search-terms",
             (Mode::Project, _) => "discover.project-key",
-            (Mode::Match, Provider::Modrinth) => "discover.sha1",
-            (Mode::Match, Provider::CurseForge) => "discover.fingerprint",
-            (Mode::Match, Provider::BbsMc) => "discover.search-terms",
+            (Mode::Match, SearchScope::Only(Provider::Modrinth)) => "discover.sha1",
+            (Mode::Match, SearchScope::Only(Provider::CurseForge)) => "discover.fingerprint",
+            (Mode::Match, _) => "discover.match-key",
         }
     }
 }
 
-pub(crate) fn provider_label(provider: Provider) -> &'static str {
-    match provider {
-        Provider::Modrinth => "Modrinth",
-        Provider::CurseForge => "CurseForge",
-        Provider::BbsMc => "BBSMC",
-    }
-}
-
-fn provider_menu(
+fn scope_menu(
     mut menu: QuietMenu,
-    selected: Provider,
-    providers: [bool; PROVIDERS.len()],
+    selected: SearchScope,
+    scopes: [bool; SCOPES.len()],
     select: &Rc<IndexSelection>,
     cx: &App,
 ) -> QuietMenu {
     menu = menu.section(tr(cx, "discover.source"));
-    for (index, provider) in PROVIDERS.into_iter().enumerate() {
-        if !providers[index] {
+    for (index, scope) in SCOPES.into_iter().enumerate() {
+        if !scopes[index] {
             continue;
         }
         let select = select.clone();
-        let item = QuietMenuItem::new(provider_label(provider)).checked(provider == selected);
+        let item = QuietMenuItem::new(scope_label(scope, cx)).checked(scope == selected);
         menu = menu.item(item.on_click(move |window, cx| select(&index, window, cx)));
     }
     menu
@@ -203,13 +200,12 @@ fn provider_menu(
 
 fn sort_menu(
     mut menu: QuietMenu,
-    provider: Provider,
-    selected: Option<SearchSort>,
+    selected: SearchOrder,
     select: &Rc<IndexSelection>,
     cx: &App,
 ) -> QuietMenu {
     menu = menu.section(tr(cx, "discover.sort.label"));
-    for (index, (sort, key)) in sort_options(provider).enumerate() {
+    for (index, (sort, key)) in sort_options().enumerate() {
         let select = select.clone();
         let item = QuietMenuItem::new(tr(cx, key)).checked(sort == selected);
         menu = menu.item(item.on_click(move |window, cx| select(&index, window, cx)));

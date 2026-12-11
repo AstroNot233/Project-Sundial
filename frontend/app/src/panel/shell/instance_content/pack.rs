@@ -18,9 +18,9 @@ use axlauncher_ui::{
     quiet_dropdown, quiet_toast, tag, tonal_button,
 };
 
-use crate::discover::provider_label;
 use crate::i18n::{interpolate, tr};
 use crate::panel::discover_modpacks::PackCheck;
+use crate::project_content::provider_label;
 
 use super::RootView;
 
