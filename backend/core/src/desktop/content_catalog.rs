@@ -8,7 +8,7 @@ use std::{collections::BTreeSet, sync::Arc, time::Duration};
 use url::Url;
 
 use super::data::DataRoot;
-use super::on_worker;
+use super::on_current_runtime;
 
 mod curseforge;
 pub mod desktop_service;
@@ -16,6 +16,8 @@ mod download;
 pub mod images;
 mod kind;
 mod modrinth;
+mod modrinth_batches;
+pub mod modrinth_service;
 mod search;
 
 pub use download::{CatalogDownloadError, VersionFile};
@@ -120,7 +122,8 @@ pub(super) fn suggestions(
 }
 
 fn cached_names(paths: Option<&DataRoot>) -> Option<Arc<NameIndex>> {
-    match NameIndex::embedded(&paths?.0) {
+    paths?;
+    match axlauncher_content_names::embedded() {
         Ok(names) => Some(names),
         Err(error) => {
             tracing::warn!(%error, "could not load catalog names");
@@ -282,7 +285,7 @@ pub(super) fn read_lookup(
     query: Query,
     cancelled: impl Future<Output = ()>,
 ) -> Result<Lookup, String> {
-    on_worker(async {
+    on_current_runtime(async {
         let request = read_provider(paths.as_ref(), provider, query);
         tokio::select! {
             biased;

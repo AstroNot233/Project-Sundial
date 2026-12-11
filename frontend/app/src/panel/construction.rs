@@ -18,6 +18,9 @@ impl RootView {
             modpacks,
             content,
         } = startup;
+        cx.set_global(super::instances::crash_dialog::LogShareRuntime(
+            events.runtime(),
+        ));
         let ui = ui_scheduler(cx);
         let workspace_input = Self::new_workspace_input(loaded.settings.as_ref(), window, cx);
         let player_input = cx.new(|cx| InputState::new(window, cx).placeholder(DEFAULT_PLAYER));

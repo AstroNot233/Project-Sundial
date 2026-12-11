@@ -3,11 +3,11 @@
 
 use std::{collections::BTreeSet, sync::Arc};
 
+use crate::desktop::modrinth::DesktopModrinth;
 use axlauncher_content_index::{ContentIndex, Freshen, IndexError, Sha1};
 use axlauncher_instance_content::file_reads::LocalHash;
 use axlauncher_state::profile::{ContentBasis, ContentDestination, content_basis};
 use axlauncher_storage::DataDir;
-use axlauncher_worker::modrinth::DesktopModrinth;
 
 use crate::desktop::curseforge::DesktopCurseForge;
 
@@ -135,9 +135,7 @@ fn lookups_needed(
 }
 
 async fn identify(data: &DataDir, hashes: Vec<LocalHash>) {
-    let catalog = DesktopModrinth::new(data.clone()).ok();
-    let _lease = catalog.as_ref().map(DesktopModrinth::hold);
-    let modern = catalog.as_ref().map(ModrinthPort);
+    let modern = Some(ModrinthPort(&DesktopModrinth));
     if let Err(error) = identify_archives(data, modern.as_ref(), hashes, []).await {
         tracing::debug!(%error, "could not identify all installed archives for Discover");
     }

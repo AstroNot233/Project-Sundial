@@ -67,23 +67,17 @@ in
       outputs = [
         "out"
         "workerProbe"
-        "installImage"
       ];
       installPhase = common.installPhase;
       postFixup = ''
         patchelf --add-rpath '${storeRpath}' "$out/bin/axlauncher"
-        install -Dm644 libinstall.so "$installImage/libinstall.so"
         # Install the probe after fixup so it keeps the exact bytes embedded
         # in the platform binary.
-        install -Dm644 libjava-discovery.so \
-          "$workerProbe/java-discovery-image"
-        install -Dm644 libmodrinth.so "$workerProbe/libmodrinth.so"
+        install -Dm644 libaccounts.so "$workerProbe/accounts-image"
         # The install hooks rewrite toolchain and vendored-source paths in the
         # platform binary, including the embedded worker bytes. Normalize the
-        # standalone images the same way so the launcher can verify them byte
-        # for byte at startup.
-        removeReferencesToVendoredSources "$installImage"
-        removeReferencesToRustToolchain "$installImage"
+        # standalone image the same way so the launcher can verify it byte for
+        # byte at startup.
         removeReferencesToVendoredSources "$workerProbe"
         removeReferencesToRustToolchain "$workerProbe"
       '';

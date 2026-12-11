@@ -5,18 +5,13 @@
 
 #![forbid(unsafe_code)]
 
-use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
-    path::PathBuf,
-    sync::{Arc, LazyLock, Mutex},
-};
+use std::collections::{BTreeMap, BTreeSet};
 
 use axlauncher_domain::content::{Platform, ProjectRef};
-use axlauncher_storage::{DataDir, Document};
 use unicode_normalization::UnicodeNormalization;
 
 mod database;
-pub use database::NameIndexError;
+pub use database::{NameIndexError, embedded};
 
 const MAX_AMBIGUOUS: usize = 20;
 const MAX_SEGMENT_BYTES: usize = 512;
@@ -89,24 +84,7 @@ pub struct NameIndex {
     terms: BTreeSet<String>,
 }
 
-static INDEXES: LazyLock<Mutex<HashMap<PathBuf, Arc<NameIndex>>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
-
 impl NameIndex {
-    /// Extracts and opens the versioned read-only database in the launcher cache.
-    pub fn embedded(data: &DataDir) -> Result<Arc<Self>, NameIndexError> {
-        let path = data.document(Document::ContentNamesIndex);
-        let mut indexes = INDEXES.lock().map_err(|_| NameIndexError::Lock)?;
-        if let Some(index) = indexes.get(&path) {
-            return Ok(Arc::clone(index));
-        }
-        let _guard = data.lock_document(Document::ContentNamesIndex)?;
-        database::prepare_database(&path)?;
-        let index = Arc::new(Self::open(&path)?);
-        indexes.insert(path, Arc::clone(&index));
-        Ok(index)
-    }
-
     fn add_row(&mut self, project: ProjectRef, row: Row) {
         self.terms.extend(row.terms().cloned());
         self.rows.entry(project).or_default().push(row);

@@ -11,8 +11,9 @@ use futures::future::BoxFuture;
 use crate::desktop::events::{DesktopEvents, fatal_delivery, publish_reserved};
 
 use super::super::{
-    ContentInstance, ContentInventoryChanged, ContentOperationTerminal, ContentOutput,
-    ContentTasks, DirectoryHold, OperationError, OperationOutcome, RefreshMode, round,
+    ContentInstance, ContentInventoryChanged, ContentOperationKind, ContentOperationTerminal,
+    ContentOutput, ContentTasks, DirectoryHold, OperationError, OperationOutcome, RefreshMode,
+    round,
 };
 use super::{
     ContentWriter,
@@ -106,7 +107,9 @@ impl Finalizer<ContentCommand> for ContentFinalizer {
                 ContentInventoryChanged,
             ));
         }
-        self.follow_up(data, instance);
+        if refreshes_metadata(request.kind()) {
+            self.follow_up(data, instance);
+        }
         (delivery, result)
     }
 
@@ -128,6 +131,14 @@ impl ContentFinalizer {
             tracing::debug!(?error, "content metadata follow-up was not admitted");
         }
     }
+}
+
+/// Enablement and removal change no remote metadata, so they skip the refresh.
+fn refreshes_metadata(kind: ContentOperationKind) -> bool {
+    !matches!(
+        kind,
+        ContentOperationKind::SetEnabled | ContentOperationKind::Remove
+    )
 }
 
 fn commit_prepared(
@@ -187,9 +198,12 @@ fn settle(
     result: &Result<(Report, OperationOutcome), OperationError>,
     owner: Option<PendingDownload>,
 ) {
-    if matches!(result, Ok((_, OperationOutcome::Completed { succeeded, .. })) if *succeeded > 0)
-        && let Err(error) = round::sync_inventory(instance)
-    {
+    let rescan = match result {
+        Ok((Report::SetEnabled(_), _)) => false,
+        Ok((_, OperationOutcome::Completed { succeeded, .. })) => *succeeded > 0,
+        _ => false,
+    };
+    if rescan && let Err(error) = round::sync_inventory(instance) {
         tracing::warn!(%error, "could not save changed content inventory");
     }
     if let Some(owner) = owner {

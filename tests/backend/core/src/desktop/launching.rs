@@ -82,7 +82,7 @@ fn a_saved_offline_player_does_not_bypass_account_resolution() {
         key,
         fallen_proxy: None,
     };
-    let session = on_worker(resolve_session(
+    let session = crate::desktop::on_test_runtime(resolve_session(
         player,
         SettingsSnapshot::download_options(None),
     ))

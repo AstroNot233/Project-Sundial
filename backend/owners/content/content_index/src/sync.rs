@@ -47,6 +47,13 @@ impl ScanFile {
         self.size
     }
 
+    /// Whether the last inventory still describes this path and its metadata.
+    pub fn matches_cache(&self, cache: &Cache) -> bool {
+        cache
+            .get(&self.path)
+            .is_some_and(|row| self.stamp() == Some(row.stamp))
+    }
+
     fn stamp(&self) -> Option<FileStamp> {
         Some(FileStamp {
             size: self.size,

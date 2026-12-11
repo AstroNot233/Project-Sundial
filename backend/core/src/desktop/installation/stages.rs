@@ -6,7 +6,7 @@
 use std::cell::Cell;
 
 use axlauncher_install::prepare::Progress;
-use axlauncher_worker::installation::Update;
+use axlauncher_install_runtime::session::Update;
 
 use crate::desktop::downloads::{StageKind, TaskStages};
 

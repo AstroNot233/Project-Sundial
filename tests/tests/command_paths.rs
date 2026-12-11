@@ -134,7 +134,11 @@ fn desktop_payloads_use_the_state_version_envelope() {
         if source.contains(".with_state_version(") {
             let relative = path.strip_prefix(&desktop).unwrap();
             assert!(
-                [Path::new("instances.rs"), Path::new("settings/finalize.rs")].contains(&relative),
+                [
+                    Path::new("instances/commits.rs"),
+                    Path::new("settings/finalize.rs"),
+                ]
+                .contains(&relative),
                 "{path:?} assigns a version outside the committed state publishers"
             );
         }

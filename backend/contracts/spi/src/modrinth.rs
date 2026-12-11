@@ -369,10 +369,6 @@ pub enum CatalogError {
     Transport,
     #[error("Modrinth returned an invalid or oversized response.")]
     InvalidResponse,
-    #[error("The embedded Modrinth worker is unavailable or disconnected.")]
-    WorkerUnavailable,
-    #[error("The embedded Modrinth worker sent an invalid reply.")]
-    WorkerProtocol,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

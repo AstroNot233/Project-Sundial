@@ -20,7 +20,7 @@ use super::{
     data::DataRoot,
     events::DesktopEvents,
     instance_model::Instance,
-    java, on_worker,
+    java,
     settings::{DownloadOptions, SettingsSnapshot},
 };
 
@@ -250,11 +250,11 @@ impl LaunchAttempt {
             .expect("live launch attempt")
             .trace();
         let span = operation_span("launch", trace);
-        on_worker(tracing::Instrument::instrument(
+        let runtime = self.events.runtime();
+        runtime.block_on(tracing::Instrument::instrument(
             self.execute(player, options),
             span,
         ))
-        .map_err(|error| LaunchFailure::Failed(error.to_string()))?
     }
 
     async fn execute(

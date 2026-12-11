@@ -3,7 +3,6 @@
 
 use std::path::PathBuf;
 
-use axlauncher_core::desktop::bootstrap::DataRoot;
 use axlauncher_core::desktop::content_catalog::{CatalogDownloadError, VersionFile};
 use axlauncher_core::desktop::downloads::DownloadCenter;
 use axlauncher_ui::prelude::*;
@@ -77,7 +76,7 @@ impl Discover {
                 .map_err(|error| error.to_string())
                 .and_then(|result| result.map_err(|error| error.to_string()));
             let status = match selection {
-                Ok(Some(path)) => Self::download_to(&view, file, paths, path, cx).await,
+                Ok(Some(path)) => Self::download_to(&view, file, path, cx).await,
                 Ok(None) => Status::Idle,
                 Err(error) => Status::Failed(error),
             };
@@ -89,7 +88,6 @@ impl Discover {
     async fn download_to(
         view: &WeakEntity<Self>,
         file: VersionFile,
-        paths: DataRoot,
         path: PathBuf,
         cx: &mut AsyncApp,
     ) -> Status {
@@ -100,7 +98,7 @@ impl Discover {
         }) else {
             return Status::Idle;
         };
-        cx.background_spawn(async move { transfer(file, paths, center, path) })
+        cx.background_spawn(async move { transfer(file, center, path) })
             .await
     }
 
@@ -110,8 +108,8 @@ impl Discover {
     }
 }
 
-fn transfer(file: VersionFile, paths: DataRoot, center: DownloadCenter, path: PathBuf) -> Status {
-    match file.download(paths, &center, &path) {
+fn transfer(file: VersionFile, center: DownloadCenter, path: PathBuf) -> Status {
+    match file.download(&center, &path) {
         Ok(()) => Status::Saved(path),
         Err(CatalogDownloadError::Cancelled) => Status::Cancelled,
         Err(error) => Status::Failed(error.to_string()),

@@ -246,13 +246,12 @@ impl RootView {
         name: &str,
         mut progress: LatestSubscription<EventView<InstallEvent>>,
         mut terminal: mpsc::Receiver<EventView<InstallTerminal>>,
-        task: Task<Result<std::path::PathBuf, String>>,
+        mut task: Task<Result<std::path::PathBuf, String>>,
     ) {
         let result = loop {
             tokio::select! {
-                event = terminal.recv() => {
-                    break if event.is_some() { task.await } else { Err("The installation result could not be observed.".into()) };
-                }
+                _ = terminal.recv() => break task.await,
+                result = &mut task => break result,
                 true = progress.changed() => {
                     let state = progress.latest().map(|event| event.payload().state);
                     if view.update(cx, |view, cx| view.set_creation_progress(state, cx)).is_err() {

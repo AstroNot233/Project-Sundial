@@ -182,7 +182,7 @@ pub(super) fn fetch_catalog<'a>(
                 return Err(SchedulerError::Cancelled.into());
             }
             () = task.cancelled() => return Err(SchedulerError::Cancelled.into()),
-            source = catalog::resolve(&data, pack, &task) => source.map_err(ModpackInstallError::Preparation)?,
+            source = catalog::resolve(pack, &task) => source.map_err(ModpackInstallError::Preparation)?,
         };
         let archive = archive::acquire(&data, &source, &owner, context).await?;
         stage.done();

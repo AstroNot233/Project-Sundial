@@ -53,13 +53,12 @@ pub(super) fn acquire<'a>(
         let scratch =
             blocking(move || scratch_root.scratch(ScratchSpace::Task).map(Scratch::new)).await??;
         let destination = scratch.path()?.join(&source.link.file_name);
-        fetch(data, source, owner, context, &destination).await?;
+        fetch(source, owner, context, &destination).await?;
         blocking(move || inspect(scratch, &destination, platform)).await?
     })
 }
 
 fn fetch<'a>(
-    data: &'a DataDir,
     source: &'a ArchiveSource,
     owner: &'a TaskOwner,
     context: &'a CommandContext<ModpackProgressEvent>,
@@ -71,9 +70,8 @@ fn fetch<'a>(
         stage.set_expected(1, source.file.size);
         context.report(fetching(owner, 0, source.file.size));
         let client = stage
-            .pack_downloader(data, source.file.origins)
+            .pack_downloader(source.file.origins)
             .with_cancellation(signal.clone());
-        let _lease = client.hold();
         let operation = source.file.download(&client, destination);
         tokio::pin!(operation);
         let mut sampling = tokio::time::interval(Duration::from_millis(150));

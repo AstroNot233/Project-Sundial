@@ -182,8 +182,9 @@ fn keeping_a_local_edit_carries_its_optional_selection_to_the_next_release() {
         "marker",
         next,
     );
-    let preselected = crate::desktop::on_worker(upgrade_defaults(&waiting, &installed, &lock))
-        .unwrap()
-        .unwrap();
+    let preselected =
+        crate::desktop::on_test_runtime(upgrade_defaults(&waiting, &installed, &lock))
+            .unwrap()
+            .unwrap();
     assert_eq!(preselected, BTreeSet::from([next.to_owned()]));
 }

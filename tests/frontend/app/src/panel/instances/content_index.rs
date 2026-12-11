@@ -442,7 +442,7 @@ fn populated(
     let data = DataDir::isolated(root.path()).unwrap();
     let profiles = data.path(DataPath::Profiles);
     profile::create(profiles, "Fabulously Optimized", Game::new("1.21.11")).unwrap();
-    let choices = axlauncher_core::desktop::instance_model::discover_root(
+    let choices = axlauncher_core::desktop::instance_discovery::discover_root(
         &data,
         &axlauncher_core::desktop::instance_model::InstanceRoot::Workspace,
     )

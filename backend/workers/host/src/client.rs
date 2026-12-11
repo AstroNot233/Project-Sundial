@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::fs::File;
 use std::io::{self, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -49,7 +48,6 @@ struct Slot<Reply> {
     running: Option<Arc<Running<Reply>>>,
     leases: usize,
     start_failure: Option<String>,
-    writer_lock: Option<Arc<[File]>>,
 }
 
 impl<Reply: DeserializeOwned + Send + 'static> Service<Reply> {
@@ -65,7 +63,6 @@ impl<Reply: DeserializeOwned + Send + 'static> Service<Reply> {
                 running: None,
                 leases: 0,
                 start_failure: None,
-                writer_lock: None,
             }),
             closed: Arc::new(AtomicBool::new(false)),
         }
@@ -92,38 +89,22 @@ impl<Reply: DeserializeOwned + Send + 'static> Service<Reply> {
         command: impl Serialize,
         trace: Option<TraceContext>,
     ) -> Result<Request<Reply>, String> {
-        self.request_observed_traced(data, command, None, None, trace)
-    }
-
-    pub(crate) fn with_writer_lock(mut self, lock: Arc<[File]>) -> Self {
-        self.slot.get_mut().expect("worker slot").writer_lock = Some(lock);
-        self
-    }
-
-    pub(crate) fn request_guarded(
-        &self,
-        data: &DataDir,
-        command: impl Serialize,
-        lock: Option<Arc<[File]>>,
-    ) -> Result<Request<Reply>, String> {
-        self.request_observed_traced(data, command, lock, None, None)
+        self.request_observed_traced(data, command, None, trace)
     }
 
     pub(crate) fn request_observed(
         &self,
         data: &DataDir,
         command: impl Serialize,
-        lock: Option<Arc<[File]>>,
         observe: Option<ReplyObserver<Reply>>,
     ) -> Result<Request<Reply>, String> {
-        self.request_observed_traced(data, command, lock, observe, None)
+        self.request_observed_traced(data, command, observe, None)
     }
 
     fn request_observed_traced(
         &self,
         data: &DataDir,
         command: impl Serialize,
-        lock: Option<Arc<[File]>>,
         mut observe: Option<ReplyObserver<Reply>>,
         trace: Option<TraceContext>,
     ) -> Result<Request<Reply>, String> {
@@ -135,7 +116,7 @@ impl<Reply: DeserializeOwned + Send + 'static> Service<Reply> {
             return Err(error.clone());
         }
         if let Some(running) = &slot.running
-            && let Some(request) = running.enqueue(&command, lock.clone(), &mut observe, trace)?
+            && let Some(request) = running.enqueue(&command, &mut observe, trace)?
         {
             return Ok(request);
         }
@@ -151,7 +132,6 @@ impl<Reply: DeserializeOwned + Send + 'static> Service<Reply> {
             self.executable.as_deref().map_err(Clone::clone)?,
             slot.leases,
             Arc::clone(&self.closed),
-            slot.writer_lock.take(),
         )
         .map_err(|error| slot.remember_start_failure(error))?;
         slot.running = Some(Arc::clone(&running));
@@ -164,7 +144,7 @@ impl<Reply: DeserializeOwned + Send + 'static> Service<Reply> {
             running.stop();
             return Err("The worker is closed.".into());
         }
-        let request = running.enqueue(&command, lock, &mut observe, trace);
+        let request = running.enqueue(&command, &mut observe, trace);
         if !matches!(&request, Ok(Some(_))) {
             running.stop();
         }
@@ -176,7 +156,7 @@ impl<Reply: DeserializeOwned + Send + 'static> Service<Reply> {
         if !self.closed.load(Ordering::Acquire)
             && let Ok(slot) = self.slot.try_lock()
             && let Some(running) = &slot.running
-            && let Ok(Some(mut request)) = running.enqueue(&command, None, &mut None, None)
+            && let Ok(Some(mut request)) = running.enqueue(&command, &mut None, None)
         {
             request.finished = true;
         }
@@ -249,14 +229,6 @@ impl<Reply> Service<Reply> {
         running.wait_for_exit()
     }
 
-    pub(crate) fn wait_until_reaped(&self) {
-        self.close();
-        let running = self.slot.lock().expect("worker slot").running.clone();
-        if let Some(running) = running {
-            running.wait_until_reaped();
-        }
-    }
-
     pub(crate) fn closed_and_reaped(&self) -> bool {
         self.closed.load(Ordering::Acquire) && self.is_reaped()
     }
@@ -298,7 +270,6 @@ struct Running<Reply> {
 
 struct State<Reply> {
     requests: HashMap<u64, Pending<Reply>>,
-    abandoned: Vec<Arc<[File]>>,
     next_id: u64,
     retained: bool,
     leases: usize,
@@ -314,7 +285,6 @@ impl<Reply: DeserializeOwned + Send + 'static> Running<Reply> {
         executable: &Path,
         leases: usize,
         closed: Arc<AtomicBool>,
-        writer_lock: Option<Arc<[File]>>,
     ) -> io::Result<(Arc<Self>, Handshake)> {
         let (scratch, path) = image.extract(data).map_err(|error| {
             io::Error::other(format!(
@@ -337,7 +307,6 @@ impl<Reply: DeserializeOwned + Send + 'static> Running<Reply> {
             diagnostics: diagnostics::Drain::spawn(diagnostics, slot.kind, pid),
             state: Mutex::new(State {
                 requests: HashMap::new(),
-                abandoned: Vec::new(),
                 next_id: 0,
                 retained: false,
                 leases,
@@ -350,7 +319,7 @@ impl<Reply: DeserializeOwned + Send + 'static> Running<Reply> {
         let reader = Arc::clone(&running);
         std::thread::spawn(move || reader.read_process(output, ready, setup));
         let reaper = Arc::clone(&running);
-        std::thread::spawn(move || reaper.reap(process, scratch, &closed, writer_lock));
+        std::thread::spawn(move || reaper.reap(process, scratch, &closed));
         let writer = Arc::clone(&running);
         std::thread::spawn(move || writer.write_process(input, outgoing));
         Ok((running, handshake))
@@ -386,13 +355,12 @@ impl<Reply: DeserializeOwned + Send + 'static> Running<Reply> {
     fn enqueue(
         &self,
         command: &impl Serialize,
-        lock: Option<Arc<[File]>>,
         observe: &mut Option<ReplyObserver<Reply>>,
         trace: Option<TraceContext>,
     ) -> Result<Option<Request<Reply>>, String> {
         let prepared = {
             let mut state = self.state.lock().expect("worker state");
-            self.prepare_request(&mut state, command, lock, observe, trace)?
+            self.prepare_request(&mut state, command, observe, trace)?
         };
         let Some((id, receiver)) = prepared else {
             return Ok(None);
@@ -401,7 +369,6 @@ impl<Reply: DeserializeOwned + Send + 'static> Running<Reply> {
         Ok(Some(Request {
             receiver,
             writer: self.writer.clone(),
-            exited: self.exited.subscribe(),
             id,
             finished: false,
             trace,
@@ -412,7 +379,6 @@ impl<Reply: DeserializeOwned + Send + 'static> Running<Reply> {
         &self,
         state: &mut State<Reply>,
         command: &impl Serialize,
-        lock: Option<Arc<[File]>>,
         observe: &mut Option<ReplyObserver<Reply>>,
         trace: Option<TraceContext>,
     ) -> Result<Option<(u64, tokio::sync::mpsc::UnboundedReceiver<Event<Reply>>)>, String> {
@@ -428,7 +394,6 @@ impl<Reply: DeserializeOwned + Send + 'static> Running<Reply> {
             id,
             Pending {
                 sender,
-                lock,
                 observe: observe.take(),
             },
         );

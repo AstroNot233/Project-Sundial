@@ -16,7 +16,8 @@ use super::{
 };
 use crate::desktop::{
     downloads::{DownloadTaskKind, NeedsAction, TaskState},
-    instance_model::{Instance, InstanceRoot, discover_root},
+    instance_discovery::discover_root,
+    instance_model::{Instance, InstanceRoot},
     modpacks::{PackReviewGroup, ReviewDecision, finalize::finish_options, request::UpgradeTarget},
 };
 

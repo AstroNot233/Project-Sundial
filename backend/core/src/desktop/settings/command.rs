@@ -17,10 +17,8 @@ use axlauncher_scheduler_backend::{
     Cancellation, Command, CommandContext, Handler, HandlerOutcome, Reply, SchedulerError,
 };
 use axlauncher_state::SettingsChange;
-use axlauncher_storage::DataDir;
-use axlauncher_worker::instance_settings::{Edit, ValidatedEdit};
 
-use super::super::instance_settings::{EditError, check_edit, different_edit};
+use super::super::instance_settings::EditError;
 use super::{
     DownloadSource, GlobalHeap, LauncherLanguage, SettingsSnapshot, SourcePreference, ThemeChoice,
 };
@@ -208,24 +206,22 @@ impl Command for SettingsCommand {
 }
 
 /// The module's single settings handler.
-pub(super) struct SettingsHandler(pub(super) DataDir);
+pub(super) struct SettingsHandler;
 
-/// Allows time for cold worker startup and validation before the commit boundary.
+/// Validation is in process, so the callback only bounds a stalled lane.
 pub(super) const SETTINGS_HANDLER: CallbackOptions =
-    CallbackOptions::new("settings", 0, Duration::from_secs(30));
+    CallbackOptions::new("settings", 0, Duration::from_secs(5));
 
-impl SettingsHandler {
-    async fn prepare(
-        &self,
-        edit: &SettingsEdit,
-        cancellation: &Cancellation,
-    ) -> Result<PreparedSettings, SettingsCommandError> {
-        match edit {
-            SettingsEdit::Preferences(request) => prepare(request),
-            SettingsEdit::GlobalHeap { expected, choice } => {
-                prepare_heap(&self.0, *expected, *choice, cancellation).await
-            }
-        }
+fn prepare_edit(
+    edit: &SettingsEdit,
+    cancellation: &Cancellation,
+) -> Result<PreparedSettings, SettingsCommandError> {
+    if cancellation.is_cancelled() {
+        return Err(SchedulerError::Cancelled.into());
+    }
+    match edit {
+        SettingsEdit::Preferences(request) => prepare(request),
+        SettingsEdit::GlobalHeap { expected, choice } => prepare_heap(*expected, *choice),
     }
 }
 
@@ -237,30 +233,17 @@ impl Handler<SettingsCommand> for SettingsHandler {
         prepared: &'work mut Option<PreparedSettings>,
     ) -> futures::future::BoxFuture<'work, Result<HandlerOutcome, SettingsCommandError>> {
         Box::pin(async move {
-            *prepared = Some(
-                self.prepare(&command.payload().0, context.cancellation())
-                    .await?,
-            );
+            *prepared = Some(prepare_edit(&command.payload().0, context.cancellation())?);
             Ok(HandlerOutcome::Continue)
         })
     }
 }
 
-async fn prepare_heap(
-    data: &DataDir,
+fn prepare_heap(
     expected: MemoryAllocation,
     choice: GlobalHeap,
-    cancellation: &Cancellation,
 ) -> Result<PreparedSettings, SettingsCommandError> {
-    let edit = Edit::GlobalHeap(choice);
-    let accepted = tokio::select! {
-        biased;
-        () = cancellation.cancelled() => return Err(SchedulerError::Cancelled.into()),
-        reply = check_edit(data, &edit) => reply.map_err(SettingsCommandError::HeapEdit)?,
-    };
-    let ValidatedEdit::GlobalHeap(memory) = accepted else {
-        return Err(SettingsCommandError::HeapEdit(different_edit()));
-    };
+    let memory = choice.validate().map_err(SettingsCommandError::HeapEdit)?;
     Ok(PreparedSettings {
         view: SettingsChangeView::GlobalHeap(memory),
         mutation: SettingsMutation::Heap { expected, memory },

@@ -257,17 +257,44 @@ fn an_invalid_language_publishes_one_failed_terminal() {
 }
 
 #[test]
-fn unavailable_heap_worker_settles_without_a_fallback_write() {
+fn an_invalid_heap_settles_without_a_write() {
     let fixture = fixture();
     let (pending, _) = fixture
         .service
-        .submit_global_heap(MemoryAllocation::Automatic, GlobalHeap::ManualMib(2048));
+        .submit_global_heap(MemoryAllocation::Automatic, GlobalHeap::ManualMib(15));
     assert!(matches!(
         reply(pending),
-        Err(SettingsCommandError::HeapEdit(EditError::Worker(_)))
+        Err(SettingsCommandError::HeapEdit(EditError::InvalidHeap))
     ));
     assert_unversioned_terminal(&fixture, SettingsOutcome::Failed);
     assert!(!fixture.data.document(Document::Settings).exists());
+}
+
+#[test]
+fn heap_edits_share_the_settings_lane_in_submission_order() {
+    let fixture = fixture();
+    let lock = fixture.data.lock_document(Document::Settings).unwrap();
+    let theme = fixture
+        .service
+        .submit(SettingsRequest::Theme(ThemeChoice::Light));
+    let (heap, _) = fixture
+        .service
+        .submit_global_heap(MemoryAllocation::Automatic, GlobalHeap::ManualMib(16));
+    drop(lock);
+    let theme = reply(theme).unwrap().unwrap();
+    let heap = reply(heap).unwrap().unwrap();
+    assert_eq!(theme.metadata().state_version.unwrap().get(), 1);
+    assert_eq!(heap.metadata().state_version.unwrap().get(), 2);
+    let saved = SettingsClient::load(&fixture.data).unwrap();
+    assert_eq!(saved.theme(), ThemeChoice::Light);
+    assert_eq!(
+        saved.memory(),
+        MemoryAllocation::Manual(axlauncher_domain::memory::MaximumHeap::new(16).unwrap())
+    );
+    let (same, _) = fixture
+        .service
+        .submit_global_heap(saved.memory(), GlobalHeap::ManualMib(16));
+    assert!(reply(same).unwrap().is_none());
 }
 
 #[test]

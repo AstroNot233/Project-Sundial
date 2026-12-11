@@ -63,6 +63,60 @@ async fn query_errors_are_not_deadlines() {
 }
 
 #[tokio::test]
+async fn dropping_a_query_reply_stops_the_read_and_frees_its_lane() {
+    let backend = backend();
+    let options = CallbackOptions::new("catalog", 0, Duration::from_secs(60));
+    let (held, stopped) = oneshot::channel::<()>();
+    let query = EventEnvelope::new(EventScope::System, EventOrigin::User, Marker);
+    let reply = backend.query(query, options, move |_| async move {
+        let _held = held;
+        std::future::pending::<Result<(), QueryError>>().await
+    });
+    tokio::task::yield_now().await;
+    drop(reply);
+    let stopped = tokio::time::timeout(Duration::from_secs(5), stopped).await;
+    assert!(stopped.unwrap().is_err(), "the read future was dropped");
+    let query = EventEnvelope::new(EventScope::System, EventOrigin::User, Marker);
+    let next = backend.query(query, options, |_| async { Ok::<_, QueryError>(7) });
+    assert_eq!(next.await, Ok(7));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_admitted_commit_keeps_its_lane_and_drains_after_its_reply_is_dropped() {
+    let backend = backend();
+    let envelope = || EventEnvelope::new(EventScope::System, EventOrigin::User, Marker);
+    let (started, entered) = oneshot::channel();
+    let (release, wait) = oneshot::channel();
+    let (published, delivered) = oneshot::channel();
+    let reply = backend.commit(envelope().metadata(), async move {
+        started.send(()).unwrap();
+        wait.await.unwrap();
+        published.send(()).unwrap();
+        Ok::<_, QueryError>(())
+    });
+    entered.await.unwrap();
+    drop(reply);
+
+    let mut next = backend.commit(envelope().metadata(), async { Ok::<_, QueryError>(7) });
+    backend.close();
+    let past_query_deadline = Duration::from_secs(60);
+    assert!(
+        tokio::time::timeout(past_query_deadline, &mut next)
+            .await
+            .is_err()
+    );
+    assert!(
+        tokio::time::timeout(past_query_deadline, backend.drained())
+            .await
+            .is_err()
+    );
+    release.send(()).unwrap();
+    delivered.await.unwrap();
+    assert_eq!(next.await, Ok(7));
+    backend.drained().await;
+}
+
+#[tokio::test]
 async fn one_scope_runs_in_submission_order_and_other_scopes_run_concurrently() {
     let backend = backend();
     let scope = EventScope::Root(Uuid::new_v4());

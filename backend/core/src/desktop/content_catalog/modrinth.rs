@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use crate::desktop::modrinth::DesktopModrinth;
 use axlauncher_content_names::NameIndex;
 use axlauncher_spi::modrinth::{
     CatalogError, Comparison, Facet, FacetField, HashAlgorithm, HashLookup, Project, ProjectHit,
@@ -8,7 +9,6 @@ use axlauncher_spi::modrinth::{
     VersionFilters, VersionType,
 };
 use axlauncher_storage::DataDir;
-use axlauncher_worker::modrinth::DesktopModrinth;
 use futures::{StreamExt, stream};
 use url::Url;
 
@@ -25,9 +25,8 @@ pub(super) async fn query(
     names: &NameIndex,
     query: Query,
 ) -> Result<Lookup, String> {
-    let paths = paths.ok_or("Set a launcher data directory before querying Modrinth.")?;
-    let service = DesktopModrinth::new(paths.clone()).map_err(|error| error.to_string())?;
-    let _lease = service.hold();
+    paths.ok_or("Set a launcher data directory before querying Modrinth.")?;
+    let service = DesktopModrinth;
     match query {
         Query::Search {
             term,
@@ -86,7 +85,7 @@ async fn search(
 ) -> Result<Page<ProjectSummary>, CatalogError> {
     let request = search_request(term, kind, sort, target, offset)?;
     let SearchResult::Offset(page) = service.search(request).await? else {
-        return Err(CatalogError::WorkerProtocol);
+        return Err(CatalogError::InvalidResponse);
     };
     Ok(Page {
         next: page

@@ -7,7 +7,7 @@ use super::*;
 
 #[test]
 fn a_normal_idle_reap_never_reports_a_crash() {
-    let mut machine = LifecycleMachine::new(WorkerKind::Downloads, 7);
+    let mut machine = LifecycleMachine::new(WorkerKind::Accounts, 7);
     assert_eq!(machine.spawned(41), Some(WorkerState::Spawn { pid: 41 }));
     assert_eq!(machine.ready(), Some(WorkerState::Ready));
     assert_eq!(machine.busy(), Some(WorkerState::Busy));
@@ -23,7 +23,7 @@ fn a_normal_idle_reap_never_reports_a_crash() {
 
 #[test]
 fn an_abnormal_exit_reports_crash_then_an_unclean_reap() {
-    let mut machine = LifecycleMachine::new(WorkerKind::Install, 3);
+    let mut machine = LifecycleMachine::new(WorkerKind::Accounts, 3);
     assert_eq!(machine.spawned(99), Some(WorkerState::Spawn { pid: 99 }));
     assert_eq!(machine.ready(), Some(WorkerState::Ready));
     assert_eq!(machine.busy(), Some(WorkerState::Busy));
@@ -64,13 +64,13 @@ impl LifecycleObserver for Capture {
 fn closing_a_subscription_stops_host_observations() {
     let observed = Arc::new(Mutex::new(Vec::new()));
     let mut subscription = subscribe_lifecycle(Arc::new(Capture(observed.clone())));
-    publish_lifecycle(WorkerKind::Modrinth, 5, WorkerState::Ready);
+    publish_lifecycle(WorkerKind::Accounts, 5, WorkerState::Ready);
     subscription.close();
-    publish_lifecycle(WorkerKind::Modrinth, 5, WorkerState::Idle);
+    publish_lifecycle(WorkerKind::Accounts, 5, WorkerState::Idle);
     assert_eq!(
         *observed.lock().unwrap(),
         [WorkerLifecycle {
-            kind: WorkerKind::Modrinth,
+            kind: WorkerKind::Accounts,
             worker: 5,
             state: WorkerState::Ready,
         }]

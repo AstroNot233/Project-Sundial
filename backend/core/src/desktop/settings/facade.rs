@@ -48,7 +48,7 @@ impl SettingsClient {
     pub(in crate::desktop) fn new(data: DataDir, events: &DesktopEvents) -> Self {
         let root = events.root_events(data.identity());
         let scope = root.scope().event_scope();
-        let handler = SettingsHandler(data.clone());
+        let handler = SettingsHandler;
         let finalizer = SettingsFinalizer {
             data: data.clone(),
             root,

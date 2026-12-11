@@ -7,7 +7,8 @@ use std::sync::Arc;
 
 #[test]
 fn unlinking_a_native_pack_allows_shared_isolation_without_touching_content() {
-    use crate::desktop::instance_model::{InstanceRoot, discover_root};
+    use crate::desktop::instance_discovery::discover_root;
+    use crate::desktop::instance_model::InstanceRoot;
 
     let temp = tempfile::tempdir().unwrap();
     let data = DataDir::isolated(temp.path().join("launcher")).unwrap();
@@ -65,7 +66,8 @@ fn unlinking_a_native_pack_allows_shared_isolation_without_touching_content() {
 
 #[test]
 fn minecraft_rename_observes_the_destination_key_and_moves_the_java_choice() {
-    use crate::desktop::instance_model::{InstanceRoot, discover_root};
+    use crate::desktop::instance_discovery::discover_root;
+    use crate::desktop::instance_model::InstanceRoot;
 
     let temp = tempfile::tempdir().unwrap();
     let data = DataDir::isolated(temp.path().join("launcher")).unwrap();
@@ -113,7 +115,8 @@ fn minecraft_rename_observes_the_destination_key_and_moves_the_java_choice() {
 
 #[test]
 fn minecraft_deletion_clears_only_the_removed_folders_java_choice() {
-    use crate::desktop::instance_model::{InstanceRoot, discover_root};
+    use crate::desktop::instance_discovery::discover_root;
+    use crate::desktop::instance_model::InstanceRoot;
 
     let temp = tempfile::tempdir().unwrap();
     let data = DataDir::isolated(temp.path().join("launcher")).unwrap();
@@ -164,7 +167,8 @@ fn minecraft_deletion_clears_only_the_removed_folders_java_choice() {
 
 #[test]
 fn minecraft_java_writes_refuse_a_folder_edit_and_a_deleted_instance() {
-    use crate::desktop::instance_model::{InstanceRoot, discover_root};
+    use crate::desktop::instance_discovery::discover_root;
+    use crate::desktop::instance_model::InstanceRoot;
     use axlauncher_storage::GameAccess;
 
     let temp = tempfile::tempdir().unwrap();

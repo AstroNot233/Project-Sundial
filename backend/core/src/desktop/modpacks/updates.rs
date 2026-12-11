@@ -12,13 +12,14 @@ use axlauncher_event::{
 };
 use axlauncher_scheduler_backend::Reply;
 use jiff::Timestamp;
+use uuid::Uuid;
 
 use crate::desktop::{
     content::{ContentClient, ContentInstance},
     content_catalog::{self, Lookup, Provider, Query, ReleaseChannel, VersionSummary},
     data::DataRoot,
     events::DesktopEvents,
-    on_worker,
+    on_current_runtime,
 };
 
 use super::{ModpackInstallError, blocking, catalog::has_archive};
@@ -39,13 +40,16 @@ pub(super) fn check(
 ) -> Reply<Option<PackUpdate>, ModpackInstallError> {
     const CHECK: CallbackOptions =
         CallbackOptions::new("modpack-check-update", 0, Duration::from_secs(30));
-    let request = EventEnvelope::new(EventScope::System, EventOrigin::User, Check(source));
+    // A private scope keeps the check off the System lane that modpack finalization reserves.
+    let scope = EventScope::Installation(Uuid::new_v4());
+    let request = EventEnvelope::new(scope, EventOrigin::User, Check(source));
     let content = ContentClient::new(events).bind(data.clone());
     events.query(request, CHECK, move |Check(source)| async move {
         let result = blocking(move || {
             let installed = super::upgrade::live_link(&content, &data.0, &source)
                 .map_err(|error| error.to_string())?;
-            on_worker(latest_with_timeout(&data, installed)).map_err(|error| error.to_string())?
+            on_current_runtime(latest_with_timeout(&data, installed))
+                .map_err(|error| error.to_string())?
         })
         .await?;
         result.map_err(ModpackInstallError::Preparation)

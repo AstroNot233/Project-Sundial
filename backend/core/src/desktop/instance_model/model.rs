@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use crate::desktop::events::DesktopEvents;
 
-pub use super::instance_snapshot::InstanceDirectorySnapshot;
+pub use super::instance_snapshot::{InstanceDirectorySnapshot, WorkspaceEntryStamp};
 
 pub use crate::desktop::instance_identity::{InstanceId, InstanceKey};
 
@@ -102,7 +102,11 @@ impl Instance {
         })
     }
 
-    fn minecraft(root: &MinecraftRoot, tree: &GameDir, entry: minecraft::Instance) -> Self {
+    pub(super) fn minecraft(
+        root: &MinecraftRoot,
+        tree: &GameDir,
+        entry: minecraft::Instance,
+    ) -> Self {
         let key = InstanceKey::Minecraft {
             root: root.id(),
             folder: entry.folder().into(),
@@ -330,108 +334,51 @@ pub struct InstanceDiscovery {
 }
 
 impl InstanceDiscovery {
+    pub(super) fn new(
+        instances: Vec<Instance>,
+        issues: Vec<String>,
+        directory_snapshot: InstanceDirectorySnapshot,
+    ) -> Self {
+        Self {
+            instances,
+            issues,
+            directory_snapshot,
+        }
+    }
+
     pub fn directory_snapshot(&self) -> &InstanceDirectorySnapshot {
         &self.directory_snapshot
     }
-}
 
-/// Discovers the workspace and registered roots supplied by the caller.
-pub fn discover_roots(
-    data: Option<&DataDir>,
-    roots: impl IntoIterator<Item = InstanceRoot>,
-) -> Vec<(InstanceRoot, InstanceDiscovery)> {
-    let Some(data) = data else {
-        return Vec::new();
-    };
-    roots
-        .into_iter()
-        .map(|root| {
-            let discovery = discover_root(data, &root);
-            (root, discovery)
-        })
-        .collect()
-}
-
-pub fn discover_root(data: &DataDir, root: &InstanceRoot) -> InstanceDiscovery {
-    discover_with_directories(data, root, read_snapshot(data, root))
-}
-
-/// Scans a root when its instance metadata differs or is unavailable.
-pub fn discover_changed_root(
-    data: &DataDir,
-    root: &InstanceRoot,
-    previous: &InstanceDirectorySnapshot,
-) -> Option<InstanceDiscovery> {
-    let current = read_snapshot(data, root);
-    (!current.matches(previous)).then(|| discover_with_directories(data, root, current))
-}
-
-fn read_snapshot(data: &DataDir, root: &InstanceRoot) -> InstanceDirectorySnapshot {
-    match root {
-        InstanceRoot::Workspace => {
-            InstanceDirectorySnapshot::workspace(data.path(DataPath::Profiles))
-        }
-        InstanceRoot::Minecraft(root) => {
-            InstanceDirectorySnapshot::minecraft(&minecraft_tree(data, root))
-        }
+    /// Marks the root so the next directory check reads it again in full.
+    pub fn invalidate(&mut self) {
+        self.directory_snapshot = InstanceDirectorySnapshot::default();
     }
-}
 
-fn discover_with_directories(
-    data: &DataDir,
-    root: &InstanceRoot,
-    directory_snapshot: InstanceDirectorySnapshot,
-) -> InstanceDiscovery {
-    match root {
-        InstanceRoot::Workspace => {
-            let result = profile::discover(data.path(DataPath::Profiles));
-            InstanceDiscovery {
-                directory_snapshot,
-                instances: result
-                    .instances
-                    .into_iter()
-                    .filter_map(|entry| Instance::workspace(data, entry))
-                    .collect(),
-                issues: result
-                    .issues
-                    .into_iter()
-                    .map(|issue| issue.to_string())
-                    .collect(),
+    /// Replaces one workspace row and preserves the scan baseline for its neighbors.
+    pub fn apply_entry(&mut self, instance: Instance, stamp: WorkspaceEntryStamp) {
+        let directory = instance.location().directory();
+        match self
+            .instances
+            .iter_mut()
+            .find(|entry| entry.location().directory() == directory)
+        {
+            Some(entry) => {
+                self.directory_snapshot
+                    .apply_workspace_entry(directory, stamp);
+                *entry = instance;
+            }
+            None => {
+                self.invalidate();
+                self.instances.push(instance);
             }
         }
-        InstanceRoot::Minecraft(root) => {
-            let tree = minecraft_tree(data, root);
-            match minecraft::discover(&tree) {
-                Ok(discovery) => {
-                    let (rows, mut issues) = discovery.into_parts();
-                    issues.extend(rows.iter().flat_map(|entry| entry.issues().iter().cloned()));
-                    let instances = rows
-                        .into_iter()
-                        .map(|entry| Instance::minecraft(root, &tree, entry))
-                        .collect();
-                    InstanceDiscovery {
-                        instances,
-                        issues,
-                        directory_snapshot,
-                    }
-                }
-                Err(error) => InstanceDiscovery {
-                    directory_snapshot,
-                    instances: Vec::new(),
-                    issues: vec![format!("{}: {error}", root.path().display())],
-                },
-            }
-        }
+        self.instances
+            .sort_by(|a, b| match (a.profile_entry(), b.profile_entry()) {
+                (Some(a), Some(b)) => profile::discovery_order(a, b),
+                _ => std::cmp::Ordering::Equal,
+            });
     }
-}
-
-fn minecraft_tree(data: &DataDir, root: &MinecraftRoot) -> GameDir {
-    GameDir::new(
-        root.path(),
-        GameLayout::Minecraft {
-            launcher_cache: data.path(DataPath::Cache).to_path_buf(),
-        },
-    )
 }
 
 #[cfg(test)]

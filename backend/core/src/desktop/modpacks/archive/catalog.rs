@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 
+use crate::desktop::modrinth::DesktopModrinth;
 use axlauncher_domain::{
     content::{Platform, ProjectRef, VersionRef},
     pack::PackLink,
@@ -12,8 +13,6 @@ use axlauncher_spi::{
     curseforge::{File, MINECRAFT_GAME_ID},
     modrinth::{Version, VersionFile, VersionId},
 };
-use axlauncher_storage::DataDir;
-use axlauncher_worker::modrinth::DesktopModrinth;
 
 use crate::desktop::{
     content_catalog::{ProjectKind, Provider, VersionSummary},
@@ -35,29 +34,25 @@ pub(in crate::desktop::modpacks) struct ArchiveSource {
 }
 
 pub(in crate::desktop::modpacks) fn resolve<'a>(
-    data: &'a DataDir,
     pack: &'a CatalogPack,
     signal: &'a axlauncher_worker::Cancellation,
 ) -> futures::future::BoxFuture<'a, Result<ArchiveSource, String>> {
     match pack.provider {
-        Provider::Modrinth => {
-            Box::pin(resolve_modrinth(data.clone(), pack.clone(), signal.clone()))
-        }
+        Provider::Modrinth => Box::pin(resolve_modrinth(pack.clone(), signal.clone())),
         Provider::CurseForge => Box::pin(curseforge(pack)),
     }
 }
 
 async fn resolve_modrinth(
-    data: DataDir,
     pack: CatalogPack,
     signal: axlauncher_worker::Cancellation,
 ) -> Result<ArchiveSource, String> {
     super::super::blocking(move || {
-        crate::desktop::on_worker(async {
+        crate::desktop::on_current_runtime(async {
             tokio::select! {
                 biased;
                 () = signal.cancelled() => Err("Modpack installation cancelled.".to_owned()),
-                result = modrinth(&data, &pack) => result,
+                result = modrinth(&pack) => result,
             }
         })
     })
@@ -66,9 +61,8 @@ async fn resolve_modrinth(
     .map_err(|error| error.to_string())?
 }
 
-async fn modrinth(data: &DataDir, pack: &CatalogPack) -> Result<ArchiveSource, String> {
-    let service = DesktopModrinth::new(data.clone()).map_err(|error| error.to_string())?;
-    let _lease = service.hold();
+async fn modrinth(pack: &CatalogPack) -> Result<ArchiveSource, String> {
+    let service = DesktopModrinth;
     let id = VersionId::new(pack.version_id.clone()).map_err(|error| error.to_string())?;
     let version = service
         .get_version(id)

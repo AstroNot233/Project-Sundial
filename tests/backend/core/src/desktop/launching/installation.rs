@@ -30,7 +30,7 @@ fn a_profile_without_game_files_attempts_install_before_launching() {
         .unwrap_err();
     assert!(!events.content_tasks().is_running(&directory));
     assert!(
-        matches!(failure, LaunchFailure::Failed(reason) if reason.contains("installation worker is unavailable"))
+        matches!(failure, LaunchFailure::Failed(reason) if reason.contains("installation is not enabled"))
     );
     assert_eq!(events.download_center().snapshot().1.len(), 1);
 }
