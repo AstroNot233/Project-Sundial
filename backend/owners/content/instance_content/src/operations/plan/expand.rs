@@ -311,18 +311,17 @@ impl<M: ModrinthCatalog, C: CurseForgeCatalog> Resolver<'_, M, C> {
             .identity
             .counterparts(project)
             .filter(|candidate| candidate.platform() == Some(Platform::Modrinth));
-        let preferred =
-            stream::iter(modern).filter_map(|candidate| self.downloadable(candidate, false));
+        let preferred = stream::iter(modern).filter_map(|candidate| self.downloadable(candidate));
         futures::pin_mut!(preferred);
         if let Some(version) = preferred.next().await {
             return Some(version);
         }
         let alternative = substitutes::counterpart(&self.target, project)?;
-        self.downloadable(&alternative, false).await
+        self.downloadable(&alternative).await
     }
 
-    async fn downloadable(&self, project: &ProjectRef, selected: bool) -> Option<PublishedVersion> {
-        self.choose(project, selected)
+    async fn downloadable(&self, project: &ProjectRef) -> Option<PublishedVersion> {
+        self.choose(project, false)
             .await
             .ok()
             .filter(|version| version.download.is_some())
@@ -337,6 +336,7 @@ impl<M: ModrinthCatalog, C: CurseForgeCatalog> Resolver<'_, M, C> {
             project: Some(project.clone()),
             version: None,
             reason,
+            unavailable_fallback: None,
         };
         let versions = compatible_versions(self.modrinth, self.curseforge, project, &self.target)
             .await

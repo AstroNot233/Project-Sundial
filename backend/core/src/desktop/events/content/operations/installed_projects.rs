@@ -109,8 +109,7 @@ async fn inspect(
             .collect();
         identify(&data, locals).await;
     }
-    let snapshot =
-        installed_snapshot(&data, &index, &hashes, curseforge, basis).map_err(plan_error)?;
+    let snapshot = installed_snapshot(&index, &hashes, curseforge, basis).map_err(plan_error)?;
     if !snapshot.matches(&content_basis(directory, &destination).map_err(plan_error)?) {
         return Err(plan_error(
             "the content directory changed during the installation check",
@@ -141,7 +140,6 @@ async fn identify(data: &DataDir, hashes: Vec<LocalHash>) {
 }
 
 fn installed_snapshot(
-    data: &DataDir,
     index: &ContentIndex,
     hashes: &[Sha1],
     curseforge: bool,
@@ -153,7 +151,7 @@ fn installed_snapshot(
         .into_iter()
         .flat_map(|entry| entry.identities)
         .collect();
-    for (left, right) in project_pairs(data)? {
+    for (left, right) in project_pairs() {
         if projects.contains(&left) {
             projects.insert(right);
         } else if projects.contains(&right) {

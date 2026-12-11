@@ -39,6 +39,7 @@ pub(super) use names::suggestions;
 pub use sources::{SkipReason, SourceStatus};
 
 const PAGE_SIZE: u8 = 16;
+const SOURCE_TIMEOUT: Duration = Duration::from_secs(10);
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(25);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -228,16 +229,7 @@ pub(super) async fn read(paths: Option<&DataRoot>, query: Query) -> Result<Looku
     let names = matches!(query, Query::Project { .. })
         .then(|| names::cached_names(paths))
         .flatten();
-    let pairs = if matches!(query, Query::Project { .. }) && provider.platform().is_some() {
-        let (paths, names) = (paths.cloned(), names.clone());
-        tokio::task::spawn_blocking(move || {
-            identity::PairMap::load(paths.as_ref(), names.as_deref())
-        })
-        .await
-        .map_err(|error| error.to_string())?
-    } else {
-        identity::PairMap::default()
-    };
+    let pairs = identity::PairMap::from_names(names.as_deref());
     let mut result = match provider {
         Provider::Modrinth => modrinth::query(paths.map(|paths| &paths.0), &pairs, query).await,
         Provider::CurseForge => curseforge::query(&pairs, query).await,

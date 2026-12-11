@@ -56,7 +56,7 @@ impl Discover {
         }
         compact_select(
             &self.kind_picker,
-            self.mode == Mode::Match || self.scope == SearchScope::Only(Provider::BbsMc),
+            self.mode == Mode::Match || self.lookup_scope() == SearchScope::Only(Provider::BbsMc),
             cx,
         )
         .id("catalog-kind")
@@ -107,14 +107,14 @@ impl Discover {
     }
 
     fn render_provider(&self, cx: &Context<'_, Self>) -> AnyElement {
-        let current = scope_label(self.scope, cx);
+        let selected = self.lookup_scope();
+        let current = scope_label(selected, cx);
         let source = tr(cx, "discover.source");
-        let selected = self.scope;
         let scopes = SCOPES.map(|scope| self.supports_scope(scope));
         let select: Rc<IndexSelection> = Rc::new(cx.listener(Self::select_scope));
         quiet_dropdown(
             filter_button("catalog-source", IconName::ChevronDown, cx)
-                .label(if self.scope == SearchScope::All {
+                .label(if selected == SearchScope::All {
                     current.to_owned()
                 } else {
                     format!("{source} {current}")

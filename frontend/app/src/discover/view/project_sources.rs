@@ -4,6 +4,7 @@
 use axlauncher_ui::{AnyElement, Context, IntoElement, QuietTabs, Window};
 
 use super::{Discover, Output, ProjectOutput, ProjectSummary, muted, provider_label};
+use crate::discover::Mode;
 
 impl Discover {
     pub(super) fn render_project_sources(
@@ -40,9 +41,14 @@ impl Discover {
             return;
         };
         let selected = usize::from(output.project.source > other.source);
-        if *index != selected && self.request.is_none() {
-            self.project(other.source, other.id.clone(), window, cx);
+        if *index == selected || self.request.is_some() {
+            return;
         }
+        let (source, key) = (other.source, other.id.clone());
+        if self.mode == Mode::Project {
+            self.set_project_query(source, &key, window, cx);
+        }
+        self.project(source, key, window, cx);
     }
 
     fn source_tab_label(project: &ProjectSummary) -> String {

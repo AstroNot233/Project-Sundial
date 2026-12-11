@@ -1,12 +1,12 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use axlauncher_spi::{curseforge::FileReleaseType, modrinth::HashAlgorithm};
+use axlauncher_spi::curseforge::FileReleaseType;
 use url::Url;
 
 use super::super::curseforge::{
-    CatalogError, DesktopCurseForge, File, FileHash, Mod, PageRequest, Search,
-    SearchSort as CurseForgeSort, SortOrder,
+    CatalogError, DesktopCurseForge, File, Mod, PageRequest, Search, SearchSort as CurseForgeSort,
+    SortOrder,
 };
 use super::{
     Cursor, Description, DescriptionFormat, Lookup, PAGE_SIZE, Page, PageCursor, ProjectDetails,
@@ -62,26 +62,10 @@ pub(super) async fn search_window(
         .search(request.with_sort(sort, SortOrder::Descending))
         .await?;
     let next = page.next_request().map(Cursor::CurseForge);
-    let projects = page.into_items();
-    let sha1 = projects
-        .iter()
-        .map(|project| (project.id.to_string(), hashes(project)))
-        .collect();
     Ok(SourceWindow {
-        sha1,
         next,
-        items: projects.into_iter().map(project_summary).collect(),
+        items: page.into_items().into_iter().map(project_summary).collect(),
     })
-}
-
-fn hashes(project: &Mod) -> Vec<String> {
-    project
-        .latest_files
-        .iter()
-        .flat_map(|file| &file.hashes)
-        .filter(|hash| hash.algo == FileHash::SHA1 && HashAlgorithm::Sha1.accepts(&hash.value))
-        .map(|hash| hash.value.to_ascii_lowercase())
-        .collect()
 }
 
 async fn project(

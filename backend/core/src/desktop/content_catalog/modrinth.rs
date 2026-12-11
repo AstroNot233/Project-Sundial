@@ -61,7 +61,6 @@ pub(super) async fn search_window(
         return Err(CatalogError::InvalidResponse);
     };
     Ok(SourceWindow {
-        sha1: Vec::new(),
         next: page.next_offset().map(Cursor::Modrinth),
         items: page
             .into_hits()

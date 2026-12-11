@@ -22,7 +22,7 @@ impl Discover {
     ) {
         let Some(&scope) = SCOPES
             .get(*index)
-            .filter(|&&scope| scope != self.scope && self.supports_scope(scope))
+            .filter(|&&scope| scope != self.lookup_scope() && self.supports_scope(scope))
         else {
             return;
         };
@@ -39,17 +39,23 @@ impl Discover {
     pub(super) fn select_mode(
         &mut self,
         index: &usize,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        if let Some(&mode) = self.modes().get(*index).filter(|&&mode| mode != self.mode) {
-            self.mode = mode;
-            self.clear_results(cx);
+        let Some(&mode) = self.modes().get(*index).filter(|&&mode| mode != self.mode) else {
+            return;
+        };
+        let previous_scope = self.lookup_scope();
+        self.mode = mode;
+        self.project_scope = None;
+        if self.lookup_scope() != previous_scope {
+            self.refresh_kind_picker(window, cx);
         }
+        self.clear_results(cx);
     }
 
     pub(super) fn modes(&self) -> &[Mode] {
-        if self.scope == SearchScope::Only(Provider::BbsMc) {
+        if self.lookup_scope() == SearchScope::Only(Provider::BbsMc) {
             &MODES[..2]
         } else {
             &MODES

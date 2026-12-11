@@ -3,29 +3,32 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use axlauncher_content_index::{ContentIndex, IndexError};
-use axlauncher_storage::DataDir;
-
+use axlauncher_content_names::NameIndex;
 use axlauncher_domain::content::ProjectRef;
 
-pub(in crate::desktop) fn project_pairs(
-    data: &DataDir,
-) -> Result<Vec<(ProjectRef, ProjectRef)>, IndexError> {
-    let mut pairs = ContentIndex::new(data).session()?.learned_equivalences()?;
+pub(in crate::desktop) type ProjectPair = (ProjectRef, ProjectRef);
+
+pub(in crate::desktop) fn project_pairs() -> Vec<ProjectPair> {
     match axlauncher_content_names::embedded() {
-        Ok(names) => pairs.extend(
-            names
-                .pairs()
-                .map(|(left, right)| (left.clone(), right.clone())),
-        ),
-        Err(error) => tracing::warn!(%error, "could not read content name pairs"),
+        Ok(names) => confirmed_pairs(Some(&names)),
+        Err(error) => {
+            tracing::warn!(%error, "could not read content name pairs");
+            Vec::new()
+        }
     }
-    Ok(unambiguous_pairs(pairs))
 }
 
-pub(in crate::desktop) fn unambiguous_pairs(
-    pairs: Vec<(ProjectRef, ProjectRef)>,
-) -> Vec<(ProjectRef, ProjectRef)> {
+/// Project identity comes from curated links. File digests only identify artifacts.
+pub(super) fn confirmed_pairs(names: Option<&NameIndex>) -> Vec<ProjectPair> {
+    let pairs = names
+        .into_iter()
+        .flat_map(NameIndex::pairs)
+        .map(|(left, right)| (left.clone(), right.clone()))
+        .collect();
+    unambiguous_pairs(pairs)
+}
+
+fn unambiguous_pairs(pairs: Vec<ProjectPair>) -> Vec<ProjectPair> {
     let pairs: BTreeSet<_> = pairs.into_iter().collect();
     let mut uses = BTreeMap::new();
     for (left, right) in &pairs {

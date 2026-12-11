@@ -50,7 +50,6 @@ pub(super) async fn search_window(
         .map_err(|_| "Invalid BBSMC search.".to_owned())?;
     let page = Catalog::public()?.search(request).await?;
     Ok(SourceWindow {
-        sha1: Vec::new(),
         next: page.next_offset().map(Cursor::BbsMc),
         items: page
             .into_hits()

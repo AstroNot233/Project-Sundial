@@ -5,7 +5,7 @@ use url::Url;
 
 use super::{
     ExternalDownload, ProjectKind, Provider, VersionFile,
-    identity::{HashCandidates, PairMap, SourceRef},
+    identity::{PairMap, SourceRef},
 };
 
 mod cursor;
@@ -18,7 +18,6 @@ pub(super) use fusion::Take;
 pub(super) struct SourceWindow {
     pub items: Vec<ProjectSummary>,
     pub next: Option<Cursor>,
-    pub sha1: HashCandidates,
 }
 
 #[non_exhaustive]

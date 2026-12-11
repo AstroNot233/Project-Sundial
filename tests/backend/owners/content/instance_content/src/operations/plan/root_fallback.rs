@@ -40,7 +40,9 @@ async fn assert_uses_forge(catalog: &Catalog) {
         plan.notes(),
         &[PlanNote {
             project: forge(),
-            kind: PlanNoteKind::SourceFallback
+            kind: PlanNoteKind::SourceFallback {
+                requested: reference("root")
+            }
         }]
     );
 }
@@ -100,4 +102,21 @@ async fn an_incompatible_counterpart_leaves_the_original_error() {
         plan.unresolved()[0].reason,
         UnresolvedReason::ProjectUnavailable
     );
+}
+
+#[tokio::test]
+async fn fallback_catalog_error_preserves_the_original_reason_and_names_the_offline_source() {
+    let mut catalog = counterpart_catalog();
+    catalog.deleted.insert("root".into());
+    catalog.forge_offline = true;
+    let plan = plan(Some(&catalog), &catalog, fallback_request())
+        .await
+        .unwrap();
+    let [error] = plan.unresolved() else {
+        panic!("expected one unresolved root")
+    };
+    assert!(plan.install().is_empty());
+    assert_eq!(error.project.as_ref(), Some(&reference("root")));
+    assert_eq!(error.reason, UnresolvedReason::ProjectUnavailable);
+    assert_eq!(error.unavailable_fallback, Some(Platform::CurseForge));
 }

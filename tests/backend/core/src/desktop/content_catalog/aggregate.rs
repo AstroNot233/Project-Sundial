@@ -20,7 +20,6 @@ struct Catalogs {
     windows: RefCell<MockWindows>,
     queries: RefCell<Vec<(Provider, usize, String, SearchOrder)>>,
     local: RefCell<BTreeMap<Provider, Vec<ProjectSummary>>>,
-    hashes: HashMatches,
 }
 
 impl SourceFetch for Catalogs {
@@ -59,15 +58,6 @@ impl SourceFetch for Catalogs {
         assert!(rows.iter().all(|row| ids.contains(&row.id)));
         Ok(rows)
     }
-
-    async fn hash_matches(&self, hashes: &[String]) -> Result<HashMatches, String> {
-        Ok(self
-            .hashes
-            .iter()
-            .filter(|(hash, _)| hashes.contains(*hash))
-            .map(|(hash, project)| (hash.clone(), project.clone()))
-            .collect())
-    }
 }
 
 impl Catalogs {
@@ -78,14 +68,9 @@ impl Catalogs {
         items: Vec<ProjectSummary>,
         next: Option<Cursor>,
     ) {
-        self.windows.borrow_mut().insert(
-            (provider, offset),
-            Ok(SourceWindow {
-                items,
-                next,
-                sha1: Vec::new(),
-            }),
-        );
+        self.windows
+            .borrow_mut()
+            .insert((provider, offset), Ok(SourceWindow { items, next }));
     }
 }
 
@@ -127,9 +112,9 @@ fn ids(page: &Page<ProjectSummary>) -> Vec<&str> {
 }
 
 fn expect_search(
-    result: Result<(Lookup, Vec<ProjectPair>), String>,
+    result: Result<Lookup, String>,
 ) -> (Page<ProjectSummary>, Vec<(Provider, SourceStatus)>) {
-    let (Lookup::Search { page, sources }, _) = result.unwrap() else {
+    let Lookup::Search { page, sources } = result.unwrap() else {
         panic!("expected search results");
     };
     (page, sources)
@@ -238,7 +223,7 @@ async fn two_windows_can_return_a_short_page_and_later_reach_exhaustion() {
         vec![project(Modrinth, "same", 0), project(Modrinth, "new", 0)],
         None,
     );
-    let (Lookup::Search { page, sources }, _) = search_page(
+    let Lookup::Search { page, sources } = search_page(
         request("example", ProjectKind::Mod),
         None,
         &fetch,
@@ -259,7 +244,7 @@ async fn two_windows_can_return_a_short_page_and_later_reach_exhaustion() {
         ]
     );
     assert_eq!(fetch.queries.borrow().len(), 2);
-    let (Lookup::Search { page, .. }, _) = search_page(
+    let Lookup::Search { page, .. } = search_page(
         request("example", ProjectKind::Mod),
         page.next,
         &fetch,
@@ -294,7 +279,7 @@ async fn empty_search_refills_only_the_source_with_an_empty_download_queue() {
         ],
         None,
     );
-    let (Lookup::Search { page, .. }, _) = search_page(
+    let Lookup::Search { page, .. } = search_page(
         request("", ProjectKind::Mod),
         None,
         &fetch,

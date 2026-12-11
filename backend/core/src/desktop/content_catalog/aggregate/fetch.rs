@@ -1,12 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use axlauncher_spi::modrinth::HashAlgorithm;
-
-use super::super::{bbsmc, curseforge, modrinth, modrinth_service::DesktopModrinth};
-use super::{
-    Cursor, HashMatches, ProjectSummary, Provider, SearchRequest, SourceFetch, SourceWindow,
-};
+use super::super::{bbsmc, curseforge, modrinth};
+use super::{Cursor, ProjectSummary, Provider, SearchRequest, SourceFetch, SourceWindow};
 
 pub(super) struct Catalogs {
     pub has_data_root: bool,
@@ -37,19 +33,6 @@ impl SourceFetch for Catalogs {
             }
             Cursor::BbsMc(offset) => bbsmc::search_window(term, request.order, offset).await,
         }
-    }
-
-    async fn hash_matches(&self, hashes: &[String]) -> Result<HashMatches, String> {
-        DesktopModrinth
-            .versions_by_hash_batched(HashAlgorithm::Sha1, hashes)
-            .await
-            .map(|matches| {
-                matches
-                    .into_iter()
-                    .map(|(hash, version)| (hash.to_ascii_lowercase(), version.project_id))
-                    .collect()
-            })
-            .map_err(|error| error.to_string())
     }
 
     async fn local(

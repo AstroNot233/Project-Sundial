@@ -71,6 +71,44 @@ fn cancelling_the_install_dialog_does_not_submit_a_request() {
     fixture.app.quit();
 }
 
+#[test]
+fn switching_catalog_source_restores_each_version_picker() {
+    let fixture = Fixture::new();
+    let mut window = VisualTestContext::from_window(fixture.window, &fixture.app);
+    window.update(|window, cx| {
+        let form = fixture.show(window, cx);
+        form.update(cx, |form, cx| assert_restored_pickers(form, window, cx));
+    });
+    fixture.app.quit();
+}
+
+fn assert_restored_pickers(
+    form: &mut CatalogForm,
+    window: &mut Window,
+    cx: &mut Context<'_, CatalogForm>,
+) {
+    form.project.alternatives = Some((Provider::CurseForge, "42".into()));
+    let modern = form.versions.clone();
+    let alternate = CatalogProject {
+        provider: Provider::CurseForge,
+        project_id: "42".into(),
+        name: form.project.name.clone(),
+        preferred: None,
+        alternatives: None,
+    };
+    let alternate = modern.read(cx).for_project(&alternate);
+    let forge = cx.new(|_| alternate);
+    form.alternative_versions = Some(forge.clone());
+    form.select_source(&1, window, cx);
+    assert_eq!(form.project.provider, Provider::CurseForge);
+    assert_eq!(form.project.project_id, "42");
+    assert_eq!(form.versions.entity_id(), forge.entity_id());
+    form.select_source(&0, window, cx);
+    assert_eq!(form.project.provider, Provider::Modrinth);
+    assert_eq!(form.project.project_id, "fixture");
+    assert_eq!(form.versions.entity_id(), modern.entity_id());
+}
+
 struct Fixture {
     app: TestAppContext,
     window: axlauncher_ui::AnyWindowHandle,

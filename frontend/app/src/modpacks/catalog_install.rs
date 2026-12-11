@@ -70,6 +70,7 @@ struct CatalogForm {
     destination: Destination,
     folders: TakenFolders,
     versions: Entity<CatalogVersions>,
+    alternative_versions: Option<Entity<CatalogVersions>>,
     attempts: Entity<ModpackAttempts>,
     submission_error: Option<String>,
     submitted: bool,
@@ -99,6 +100,7 @@ impl CatalogForm {
             destination,
             folders: location.folders,
             versions,
+            alternative_versions: None,
             attempts,
             submission_error: None,
             submitted: false,
@@ -186,9 +188,14 @@ impl CatalogForm {
         self.project.alternatives = Some(previous);
         self.project.preferred = None;
         self.submission_error = None;
-        let versions = self.versions.read(cx).for_project(&self.project);
-        self.versions = cx.new(|_| versions);
-        self.versions.update(cx, CatalogVersions::load);
+        let versions = self.alternative_versions.take().unwrap_or_else(|| {
+            let versions = self.versions.read(cx).for_project(&self.project);
+            let versions = cx.new(|_| versions);
+            versions.update(cx, CatalogVersions::load);
+            versions
+        });
+        self.alternative_versions = Some(std::mem::replace(&mut self.versions, versions));
+        cx.refresh_windows();
     }
 
     fn folder(&self, cx: &App) -> Result<String, String> {

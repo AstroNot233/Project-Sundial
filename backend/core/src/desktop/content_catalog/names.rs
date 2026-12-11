@@ -39,7 +39,7 @@ pub(in crate::desktop) fn suggestions(
     };
     let all = scope == SearchScope::All;
     let pairs = if all {
-        PairMap::load(paths, Some(&names))
+        PairMap::from_names(Some(&names))
     } else {
         PairMap::default()
     };

@@ -168,6 +168,48 @@ fn content_type_picker_resets_a_curseforge_only_selection_on_modrinth() {
     app.quit();
 }
 
+#[test]
+fn direct_project_resubmission_uses_its_source_and_preserves_the_search_scope() {
+    let app = TestAppContext::single();
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    let (handle, discover) = app.update(|cx| {
+        kit::init(cx);
+        kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            test_discover(lifecycle.events(), window, cx)
+        })
+        .unwrap()
+    });
+    let mut window = VisualTestContext::from_window(handle, &app);
+    window.update(|window, cx| {
+        discover.update(cx, |view, cx| {
+            assert_direct_project_source(view, SearchScope::All, window, cx)
+        });
+    });
+    window.update(|window, cx| {
+        let scope = SearchScope::Only(Provider::CurseForge);
+        discover.update(cx, |view, cx| {
+            assert_direct_project_source(view, scope, window, cx)
+        });
+    });
+    app.quit();
+}
+
+fn assert_direct_project_source(
+    view: &mut Discover,
+    scope: SearchScope,
+    window: &mut Window,
+    cx: &mut Context<'_, Discover>,
+) {
+    view.set_scope(scope, window, cx);
+    view.open_project(Provider::Modrinth, "prefilled".into(), window, cx);
+    assert_eq!(view.lookup_scope(), SearchScope::Only(Provider::Modrinth));
+    assert!(
+        matches!(view.input_query(cx), Ok(Query::Project { provider: Provider::Modrinth, key, .. }) if key == "prefilled")
+    );
+    view.select_mode(&0, window, cx);
+    assert_eq!(view.lookup_scope(), scope);
+}
+
 pub(super) fn test_discover(
     events: DesktopEvents,
     window: &mut Window,

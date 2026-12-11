@@ -104,9 +104,12 @@ impl Discover {
     ) {
         self.clear_results(cx);
         self.mode = Mode::Search;
-        if self.scope == super::SearchScope::Only(super::Provider::BbsMc) {
-            self.set_scope(super::SearchScope::All, window, cx);
-        }
+        self.project_scope = None;
+        let scope = match self.scope {
+            super::SearchScope::Only(super::Provider::BbsMc) => super::SearchScope::All,
+            scope => scope,
+        };
+        self.set_scope(scope, window, cx);
         source
             .inventory_events
             .rebind(source.service.scope(&source.instance));

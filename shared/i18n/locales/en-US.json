@@ -237,6 +237,8 @@
   "content-cart.no-compatible-version": "No compatible version",
   "content-cart.optional-group": "Optional dependencies",
   "content-cart.pinned-fallback": "Compatible version selected in place of the requested version",
+  "content-cart.fallback-unavailable": "{reason}. Could not check the alternate source, {source}.",
+  "content-cart.version-fallback": "{version} · using {source}",
   "content-cart.source-fallback": "Using {source} for this download",
   "content-cart.prerelease": "Pre-release",
   "content-cart.project-unavailable": "Project unavailable",

@@ -11,7 +11,7 @@ use super::fusion::{RankedWindow, Take, kway_take, rrf_window};
 use super::{ProjectSummary, Provider, SourceWindow};
 use crate::desktop::content_catalog::{
     PAGE_SIZE, SearchOrder, SkipReason, SourceStatus,
-    identity::{PairMap, ProjectPair, SourceRef},
+    identity::{PairMap, SourceRef},
 };
 
 const WINDOW: usize = PAGE_SIZE as usize;
@@ -156,19 +156,10 @@ pub(in crate::desktop::content_catalog) struct SearchCursor {
 }
 
 impl SearchCursor {
-    pub(in crate::desktop::content_catalog) fn pair_snapshot(&self) -> Arc<PairMap> {
-        Arc::clone(&self.pairs)
-    }
-
     pub(in crate::desktop::content_catalog) fn finish(
         self,
         items: &mut [ProjectSummary],
-        known: &PairMap,
-    ) -> (
-        Option<PageCursor>,
-        Vec<(Provider, SourceStatus)>,
-        Vec<ProjectPair>,
-    ) {
+    ) -> (Option<PageCursor>, Vec<(Provider, SourceStatus)>) {
         let sources = self
             .sources
             .iter()
@@ -177,9 +168,8 @@ impl SearchCursor {
         for item in items {
             item.identify(&self.pairs);
         }
-        let learned = self.pairs.new_pairs(known);
         let next = self.has_more().then(|| PageCursor::search(self));
-        (next, sources, learned)
+        (next, sources)
     }
 
     pub(in crate::desktop::content_catalog) fn new(
@@ -297,7 +287,7 @@ impl SearchCursor {
 
     pub(in crate::desktop::content_catalog) fn apply(
         &mut self,
-        batch: Vec<(Pending, Result<(SourceWindow, Vec<ProjectPair>), String>)>,
+        batch: Vec<(Pending, Result<SourceWindow, String>)>,
         local: Option<Vec<ProjectSummary>>,
     ) {
         let ranked = batch
@@ -313,10 +303,10 @@ impl SearchCursor {
     fn apply_window(
         &mut self,
         pending: Pending,
-        result: Result<(SourceWindow, Vec<ProjectPair>), String>,
+        result: Result<SourceWindow, String>,
     ) -> Option<RankedWindow> {
         let source = &mut self.sources[pending.index];
-        let (window, learned) = match result {
+        let window = match result {
             Ok(success) => success,
             Err(error) => {
                 source.state = SourceState::Failed(error);
@@ -326,9 +316,6 @@ impl SearchCursor {
         source.state = window
             .next
             .map_or(SourceState::Exhausted, SourceState::Live);
-        if !learned.is_empty() {
-            Arc::make_mut(&mut self.pairs).extend(&learned);
-        }
         Some(RankedWindow {
             source: pending.index + 1,
             offset: pending.cursor.rank_offset(),

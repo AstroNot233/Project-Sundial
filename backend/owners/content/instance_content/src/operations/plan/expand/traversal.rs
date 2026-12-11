@@ -56,6 +56,7 @@ impl<B> Traversal<B> {
             project: None,
             version: Some(reference),
             reason,
+            unavailable_fallback: None,
         });
         Ok(())
     }
@@ -96,6 +97,7 @@ impl<B> Traversal<B> {
             project: Some(file.project),
             version: file.version,
             reason,
+            unavailable_fallback: None,
         });
         Vec::new()
     }
@@ -118,6 +120,7 @@ impl<B> Traversal<B> {
                 project: Some(version.record.project),
                 version: Some(version.record.reference),
                 reason: UnresolvedReason::ManualOnly,
+                unavailable_fallback: None,
             });
             return Vec::new();
         };
@@ -127,10 +130,12 @@ impl<B> Traversal<B> {
                 kind: PlanNoteKind::PreRelease,
             });
         }
-        if requested.is_some_and(|project| project != &version.record.project) {
+        if let Some(requested) = requested.filter(|project| *project != &version.record.project) {
             self.plan.add_note(PlanNote {
                 project: version.record.project.clone(),
-                kind: PlanNoteKind::SourceFallback,
+                kind: PlanNoteKind::SourceFallback {
+                    requested: requested.clone(),
+                },
             });
         }
         let next = version

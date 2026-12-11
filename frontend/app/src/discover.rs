@@ -53,6 +53,7 @@ pub(super) struct Discover {
     paths: Option<DataRoot>,
     events: DesktopEvents,
     scope: SearchScope,
+    project_scope: Option<SearchScope>,
     mode: Mode,
     kind_picker: kind_picker::KindPicker,
     order: SearchOrder,
@@ -113,6 +114,7 @@ impl Discover {
             paths,
             events,
             scope,
+            project_scope: None,
             mode: Mode::Search,
             kind_picker: Self::new_kind_picker(scope, window, cx),
             order: SearchOrder::Automatic,
@@ -149,8 +151,20 @@ impl Discover {
         }
     }
 
+    fn lookup_scope(&self) -> SearchScope {
+        if self.mode == Mode::Project {
+            self.project_scope.unwrap_or(self.scope)
+        } else {
+            self.scope
+        }
+    }
+
     fn set_scope(&mut self, scope: SearchScope, window: &mut Window, cx: &mut Context<'_, Self>) {
-        self.scope = scope;
+        if self.mode == Mode::Project {
+            self.project_scope = Some(scope);
+        } else {
+            self.scope = scope;
+        }
         self.refresh_kind_picker(window, cx);
     }
 
@@ -228,8 +242,7 @@ impl Discover {
         if self.request.is_some() || (self.instance_search().is_some() && self.target().is_none()) {
             return;
         }
-        let input = self.input.read(cx).value();
-        match query_for(self.scope, self.mode, &input, self.kind(cx), self.order) {
+        match self.input_query(cx) {
             Ok(query) => self.start(query, window, cx),
             Err(key) => {
                 self.error = Some(tr(cx, key).into());
@@ -246,6 +259,17 @@ impl Discover {
     fn cancel_lookup(&mut self) {
         self.request = None;
         self.scheduler.cancel_pending();
+    }
+
+    fn input_query(&self, cx: &axlauncher_ui::App) -> Result<Query, &'static str> {
+        let input = self.input.read(cx).value();
+        query_for(
+            self.lookup_scope(),
+            self.mode,
+            &input,
+            self.kind(cx),
+            self.order,
+        )
     }
 
     fn start(&mut self, mut query: Query, window: &Window, cx: &mut Context<'_, Self>) {
@@ -389,9 +413,20 @@ impl Discover {
     ) {
         self.clear_results(cx);
         self.mode = Mode::Project;
-        self.input
-            .update(cx, |input, cx| input.set_value(key.clone(), window, cx));
+        self.set_project_query(provider, &key, window, cx);
         self.project(provider, key, window, cx);
+    }
+
+    fn set_project_query(
+        &mut self,
+        provider: Provider,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.set_scope(SearchScope::Only(provider), window, cx);
+        self.input
+            .update(cx, |input, cx| input.set_value(key.to_owned(), window, cx));
     }
 }
 

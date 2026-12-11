@@ -46,7 +46,7 @@ impl Discover {
     }
 
     pub(crate) fn refresh_kind_picker(&self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        let options = kind_options(self.scope, cx);
+        let options = kind_options(self.lookup_scope(), cx);
         let selected = self.kind(cx);
         let selected = options
             .iter()

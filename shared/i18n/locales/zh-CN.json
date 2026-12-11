@@ -237,6 +237,8 @@
   "content-cart.no-compatible-version": "没有兼容版本",
   "content-cart.optional-group": "可选依赖",
   "content-cart.pinned-fallback": "指定版本不可用，已选用兼容版本",
+  "content-cart.fallback-unavailable": "{reason}。暂时无法查询备用来源 {source}。",
+  "content-cart.version-fallback": "{version} · 来自 {source}",
   "content-cart.source-fallback": "此项从 {source} 下载",
   "content-cart.prerelease": "预发布版",
   "content-cart.project-unavailable": "项目不可用",

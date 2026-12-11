@@ -26,6 +26,7 @@ struct Catalog {
     offline: BTreeSet<String>,
     deleted: BTreeSet<String>,
     forge: BTreeMap<u32, serde_json::Value>,
+    forge_offline: bool,
     batches: Mutex<Vec<Vec<String>>>,
 }
 
@@ -102,6 +103,9 @@ impl CurseForgeCatalog for Catalog {
         _: &cf::FileFilters,
         page: cf::PageRequest,
     ) -> Result<cf::Page<cf::File>, cf::CatalogError> {
+        if self.forge_offline {
+            return Err(cf::CatalogError::Transport);
+        }
         let data: Vec<_> = self.forge.get(&id).into_iter().cloned().collect();
         Ok(serde_json::from_value(json!({
             "data": data,
