@@ -5,7 +5,7 @@ use axlauncher_observability::{Metrics, TraceContext, metric, operation_span};
 
 use super::{
     DataDir, DownloadOptions, InstallCancellation, InstallStages, InstallTarget, Progress,
-    StagedMinecraftPack, TaskStages, java, on_worker, worker,
+    StagedMinecraftPack, TaskStages, java, worker,
 };
 
 impl InstallTarget {
@@ -71,9 +71,9 @@ pub(in crate::desktop) fn prepare_shared(
     let metrics = Metrics::global();
     metrics.counter(metric::INSTALL_STARTED).inc();
     let command = worker::Command::new(
-        data,
         target.0,
         options.mirrors(),
+        axlauncher_worker::dns_resolution(),
         axlauncher_download_spi::DEFAULT_CONCURRENCY,
         java::install_snapshot(data),
     )
@@ -110,16 +110,12 @@ fn run_preparation(
     (tracking, task): (&InstallStages, &TaskStages),
     mut report: impl FnMut(Progress),
 ) -> Result<String, String> {
-    on_worker(worker::install_traced(
-        Some(trace),
+    let _span = operation_span("install.session", trace).entered();
+    crate::desktop::system_access::check_install()?;
+    crate::desktop::on_current_runtime(worker::install(
         data,
         command,
-        |_| {
-            Ok(task
-                .stage(tracking.active()?)
-                .downloader(&options, data)
-                .into_worker())
-        },
+        || Ok(task.stage(tracking.active()?).downloader(&options)),
         cancellation,
         |path, major| java::register_provisioned(data, &path, major),
         |update| {

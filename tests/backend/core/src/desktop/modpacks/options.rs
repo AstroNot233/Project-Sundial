@@ -227,7 +227,7 @@ fn modrinth_options_follow_the_project_after_a_filename_change() {
     let previous = "mods/optional-previous.jar";
     installed.options.insert(previous.to_owned());
     let lock = option_lock(previous, Platform::Modrinth, "optional-project");
-    let chosen = crate::desktop::on_worker(upgrade_defaults(&waiting, &installed, &lock))
+    let chosen = crate::desktop::on_test_runtime(upgrade_defaults(&waiting, &installed, &lock))
         .unwrap()
         .unwrap();
     assert_eq!(chosen, BTreeSet::from(["mods/optional.jar".to_owned()]));
@@ -254,7 +254,7 @@ fn curseforge_options_follow_the_project_after_a_file_id_change() {
     installed.project = ProjectRef::new(Platform::CurseForge, "1");
     installed.options.insert("curseforge:21:31".to_owned());
     let lock = option_lock("curseforge:21:31", Platform::CurseForge, "21");
-    let chosen = crate::desktop::on_worker(upgrade_defaults(&waiting, &installed, &lock))
+    let chosen = crate::desktop::on_test_runtime(upgrade_defaults(&waiting, &installed, &lock))
         .unwrap()
         .unwrap();
     assert_eq!(chosen, BTreeSet::from(["curseforge:21:32".to_owned()]));

@@ -86,3 +86,20 @@ async fn buffered_fallback_checks_content_and_keeps_the_upstream_error_on_total_
     assert_eq!(result, Ok(()));
     assert_eq!(calls.into_inner(), ["upstream"]);
 }
+
+#[tokio::test]
+async fn file_clients_are_built_on_the_first_transfer_and_shared_by_clones() {
+    let network =
+        ReqwestNetwork::desktop_with_mirrors(MirrorSettings::default(), DnsResolution::System)
+            .unwrap();
+    let clone = network.clone();
+    assert!(!network.files.is_built());
+    assert!(
+        network
+            .open_download("http://127.0.0.1:9/file", DownloadProtocol::Http1, None)
+            .await
+            .is_err()
+    );
+    assert!(network.files.is_built());
+    assert!(clone.files.is_built());
+}

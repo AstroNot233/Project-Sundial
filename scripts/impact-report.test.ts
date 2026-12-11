@@ -98,8 +98,8 @@ void test("a dependent group explains why it is listed", () => {
   const dependent: TestGroup = {
     module: "install",
     mirrored: false,
-    directory: "tests/backend/owners/install/",
-    tests: ["tests/backend/owners/install/src/runtime.rs"],
+    directory: "tests/backend/owners/installation/install/",
+    tests: ["tests/backend/owners/installation/install/src/runtime.rs"],
   };
   const markdown = renderComment(report({ testGroups: [dependent], affectedTestCount: 1 }));
   assert.match(markdown, /#### Dependent tests/);

@@ -3,6 +3,7 @@
 
 use std::time::Duration;
 
+use crate::desktop::modrinth::DesktopModrinth;
 use axlauncher_content_index::{ContentIndex, Freshen, Target};
 use axlauncher_instance_content::{
     ResolveContext, ResolveProgress,
@@ -20,9 +21,8 @@ use axlauncher_spi::{
     },
 };
 use axlauncher_storage::DataDir;
-use axlauncher_worker::modrinth::DesktopModrinth;
 use tokio::{
-    runtime::Builder,
+    runtime::Handle,
     sync::{mpsc, oneshot},
 };
 use tokio_util::sync::CancellationToken;
@@ -164,10 +164,19 @@ pub(super) fn spawn_remote<R: Send + 'static, F: Future<Output = R>>(
     work: impl FnOnce() -> F + Send + 'static,
 ) -> oneshot::Receiver<R> {
     let (finish, outcome) = oneshot::channel();
-    // Worker adapter futures borrow the worker pipe and are confined to this thread.
+    let runtime = match Handle::try_current() {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            tracing::warn!(%error, "content remote work started outside a runtime");
+            finish_remote(finish, unavailable);
+            return outcome;
+        }
+    };
+    // Catalog port futures are not `Send`, so a dedicated thread drives them on
+    // the caller's long-lived runtime, where their connections stay pooled.
     if let Err(error) = std::thread::Builder::new()
         .name("axlauncher-content-remote".into())
-        .spawn(move || run_remote(finish, unavailable, work))
+        .spawn(move || run_remote(&runtime, finish, work))
     {
         tracing::warn!(%error, "could not start content remote thread");
     }
@@ -175,24 +184,10 @@ pub(super) fn spawn_remote<R: Send + 'static, F: Future<Output = R>>(
 }
 
 fn run_remote<R, F: Future<Output = R>>(
+    runtime: &Handle,
     mut finish: oneshot::Sender<R>,
-    unavailable: R,
     work: impl FnOnce() -> F,
 ) {
-    let runtime = Builder::new_current_thread()
-        .enable_all()
-        .max_blocking_threads(1)
-        .build();
-    let runtime = match runtime {
-        Ok(runtime) => runtime,
-        Err(error) => {
-            tracing::warn!(%error, "could not start content remote runtime");
-            if finish.send(unavailable).is_err() {
-                tracing::trace!("content remote receiver closed");
-            }
-            return;
-        }
-    };
     let result = runtime.block_on(async {
         tokio::select! {
             biased;
@@ -200,9 +195,13 @@ fn run_remote<R, F: Future<Output = R>>(
             result = work() => Some(result),
         }
     });
-    if let Some(result) = result
-        && finish.send(result).is_err()
-    {
+    if let Some(result) = result {
+        finish_remote(finish, result);
+    }
+}
+
+fn finish_remote<R>(finish: oneshot::Sender<R>, result: R) {
+    if finish.send(result).is_err() {
         tracing::trace!("content remote receiver closed");
     }
 }
@@ -217,10 +216,7 @@ async fn resolve_desktop(
     include_icons: bool,
 ) -> RemoteCoverage {
     let index = ContentIndex::new(&data);
-    let Ok(catalog) = DesktopModrinth::new(data) else {
-        return RemoteCoverage::Offline;
-    };
-    let _lease = catalog.hold();
+    let catalog = DesktopModrinth;
     let mode = match mode {
         RefreshMode::Normal => Freshen::Expired,
         RefreshMode::Revalidate => Freshen::All,

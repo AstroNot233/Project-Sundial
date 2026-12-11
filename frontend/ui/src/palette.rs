@@ -6,6 +6,13 @@ use std::{borrow::Cow, rc::Rc};
 use crate::{ActiveTheme, App, Hsla, kit, palette_colors, rgb, tokens};
 use gpui_kit::component::{Theme, ThemeConfig, ThemeMode, ThemeRegistry};
 
+// Linux installations may have no CJK fonts available to the text system.
+#[cfg(target_os = "linux")]
+const BUNDLED_UI_FONT: Option<(&str, &[u8])> =
+    Some(("Noto Sans SC", include_bytes!("../assets/NotoSansSC.ttf")));
+#[cfg(not(target_os = "linux"))]
+const BUNDLED_UI_FONT: Option<(&str, &[u8])> = None;
+
 /// Axolotl's desktop appearance modes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Palette {
@@ -24,11 +31,8 @@ impl Palette {
     /// Initialises every kit layer and installs this palette before rendering.
     pub fn install(self, cx: &mut App) {
         kit::init(cx);
-        if let Err(error) = cx
-            .text_system()
-            .add_fonts(vec![Cow::Borrowed(include_bytes!(
-                "../assets/NotoSansSC.ttf"
-            ))])
+        if let Some((_, bytes)) = BUNDLED_UI_FONT
+            && let Err(error) = cx.text_system().add_fonts(vec![Cow::Borrowed(bytes)])
         {
             tracing::warn!(%error, "failed to register the bundled UI font");
         }
@@ -78,7 +82,9 @@ impl Palette {
             Self::Light => "Axolotl Light",
         }
         .into();
-        config.font_family = Some(tokens::UI_FONT_FAMILY.into());
+        if let Some((family, _)) = BUNDLED_UI_FONT {
+            config.font_family = Some(family.into());
+        }
         let colors = self.colors();
         config.colors.background = Some(colors.selected_tab.into());
         config.colors.title_bar = Some(colors.chrome().into());

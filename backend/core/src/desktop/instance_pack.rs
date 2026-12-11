@@ -30,7 +30,7 @@ impl DesktopInstances {
             result,
             Ok(_) | Err(ProfileUpdateError::PackLockCleanup { .. })
         ) {
-            commits.publish(Some(instance), InstanceChange::PackUnlinked);
+            commits.publish_in_place(directory, instance, InstanceChange::PackUnlinked);
         }
         result.map(drop).map_err(InstanceWriteError::Write)
     }

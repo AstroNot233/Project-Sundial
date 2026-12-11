@@ -8,8 +8,6 @@ use crate::{BoxShadow, FontWeight, Pixels, point, px, rgba};
 
 pub(crate) mod list;
 
-pub(super) const UI_FONT_FAMILY: &str = "Noto Sans SC";
-
 pub(super) const CONTROL_RADIUS: Pixels = px(10.);
 pub(super) const CONTROL_HEIGHT: Pixels = px(36.);
 pub(super) const COMPACT_BUTTON_HEIGHT: Pixels = px(34.);

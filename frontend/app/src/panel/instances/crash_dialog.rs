@@ -4,12 +4,21 @@
 use super::RootView;
 use crate::i18n::tr;
 use axlauncher_core::desktop::launching::{CrashKind, GameTermination, StartupFailure};
-use axlauncher_core::desktop::{diagnostics, events::EventScope};
-use axlauncher_ui::{App, Button, ElementId, Window, compact_secondary_button};
+use axlauncher_core::desktop::{DesktopRuntime, diagnostics, events::EventScope};
+use axlauncher_ui::{App, Button, ElementId, Global, Window, compact_secondary_button};
 use std::path::Path;
 
 mod share;
 mod view;
+
+/// The shared desktop runtime that drives log share requests from dialogs.
+pub(crate) struct LogShareRuntime(pub(crate) DesktopRuntime);
+
+impl Global for LogShareRuntime {}
+
+fn log_share_runtime(cx: &App) -> DesktopRuntime {
+    cx.global::<LogShareRuntime>().0.clone()
+}
 
 impl RootView {
     pub(super) fn has_crash_report(&self, directory: &Path) -> bool {

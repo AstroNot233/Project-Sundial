@@ -60,8 +60,10 @@ fn upload_button(
 }
 
 fn start_upload(report: Arc<RunReport>, handle: axlauncher_ui::AnyWindowHandle, cx: &mut App) {
-    let task =
-        cx.background_spawn(async move { axlauncher_core::desktop::log_share::prepare(&report) });
+    let runtime = super::log_share_runtime(cx);
+    let task = cx.background_spawn(async move {
+        axlauncher_core::desktop::log_share::prepare(&runtime, &report)
+    });
     cx.spawn(async move |cx| {
         let result = task.await;
         if let Err(error) = cx.update_window(handle, move |_, window, cx| {

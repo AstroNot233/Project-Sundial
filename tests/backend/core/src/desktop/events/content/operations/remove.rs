@@ -166,10 +166,12 @@ fn two_files_are_removed_before_the_terminal_and_private_result() {
     let report = output.report;
     assert_eq!(report.items.len(), 2);
     assert!(report.items.iter().all(|item| item.outcome == RemovalOutcome::Removed(RemovedContent::PermanentlyDeleted)));
-    assert!(matches!(
-        refreshments.recv_timeout(DEADLINE).unwrap().outcome,
-        RefreshOutcome::Completed(_)
-    ));
+    assert!(
+        refreshments
+            .recv_timeout(std::time::Duration::from_millis(500))
+            .is_err(),
+        "a removal changes no remote metadata, so it starts no refresh"
+    );
     assert!(terminal.try_recv().is_err());
 }
 

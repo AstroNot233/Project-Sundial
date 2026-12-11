@@ -100,7 +100,7 @@ fn an_installation_excludes_relocation_through_finalization() {
 }
 
 #[test]
-fn desktop_does_not_fall_back_to_in_process_installation() {
+fn an_install_without_system_access_fails_without_writing() {
     use std::sync::mpsc;
     use std::time::Duration;
 
@@ -144,7 +144,7 @@ fn desktop_does_not_fall_back_to_in_process_installation() {
         )
         .unwrap();
     let error = request.install(temp.path()).unwrap_err();
-    assert!(error.contains("installation worker is unavailable"));
+    assert!(error.contains("installation is not enabled"));
     assert_eq!(
         received.recv_timeout(Duration::from_secs(5)).unwrap(),
         InstallOutcome::Failed

@@ -4,14 +4,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use axlauncher_content_index::{ContentIndex, IndexError};
-use axlauncher_content_names::NameIndex;
 use axlauncher_storage::DataDir;
 
 use super::ProjectRef;
 
 pub(super) fn project_pairs(data: &DataDir) -> Result<Vec<(ProjectRef, ProjectRef)>, IndexError> {
     let mut pairs = ContentIndex::new(data).session()?.learned_equivalences()?;
-    match NameIndex::embedded(data) {
+    match axlauncher_content_names::embedded() {
         Ok(names) => pairs.extend(
             names
                 .pairs()

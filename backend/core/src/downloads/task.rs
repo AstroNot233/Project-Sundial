@@ -6,8 +6,9 @@
 use std::sync::Arc;
 
 use axlauncher_download_spi::PackOrigins;
-use axlauncher_storage::DataDir;
-use axlauncher_worker::{Cancellation, downloads::TransferProgress};
+use axlauncher_worker::Cancellation;
+
+use super::download_progress::TransferProgress;
 
 use super::download_center::{Inner, Stage};
 use super::downloads::{
@@ -213,16 +214,15 @@ impl StageHandle {
         }
     }
 
-    pub fn downloader(&self, options: &DownloadOptions, data: &DataDir) -> StageDownloader {
-        StageDownloader::new(minecraft(data, options), self.progress())
+    pub fn downloader(&self, options: &DownloadOptions) -> StageDownloader {
+        StageDownloader::new(minecraft(options), self.progress())
     }
 
-    pub fn pack_downloader(&self, data: &DataDir, origins: PackOrigins) -> StageDownloader {
+    pub fn pack_downloader(&self, origins: PackOrigins) -> StageDownloader {
         StageDownloader::new(
-            axlauncher_worker::downloads::Downloads::new(
-                data.clone(),
-                axlauncher_worker::downloads::Route::Pack(origins),
-            ),
+            super::download_transport::Downloads::new(super::download_transport::Route::Pack(
+                origins,
+            )),
             self.progress(),
         )
     }

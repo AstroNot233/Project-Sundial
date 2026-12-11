@@ -36,7 +36,7 @@ let
   portable = import ./portable.nix {
     inherit pkgs target;
     newest = newest.binary;
-    inherit (common) version meta smokeWorker;
+    inherit (common) version meta;
   };
   wrapper = import ./wrapper.nix {
     inherit pkgs;

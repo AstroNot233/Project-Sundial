@@ -7,6 +7,8 @@ pub mod arguments;
 pub mod artifacts;
 pub mod chain;
 pub mod classpath;
+#[path = "process/contained.rs"]
+pub mod contained;
 pub mod flow;
 mod jar;
 mod java;

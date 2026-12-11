@@ -17,6 +17,9 @@ void test("a system crate maps to its module", () => {
     "content",
   ]);
   assert.deepEqual(modulesForPaths(["backend/owners/content/catalog/src/modrinth.rs"]), ["content"]);
+  assert.deepEqual(modulesForPaths(["backend/owners/download_engine/src/engine.rs"]), ["network"]);
+  assert.deepEqual(modulesForPaths(["backend/owners/java_discovery/src/scan.rs"]), ["domain"]);
+  assert.deepEqual(modulesForPaths(["backend/owners/installation/install_runtime/src/session.rs"]), ["install"]);
 });
 
 void test("the aggregator maps to domain", () => {

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::diagnostics::{self, RunReport};
+use crate::desktop::DesktopRuntime;
 use axlauncher_crash_analysis::{Candidate, Limits, RedactionCounts, select};
 pub use axlauncher_log_share::{Insights, LogId, UploadedFile};
 use axlauncher_log_share::{LogShare, LogShareError, MetadataEntry, Upload, UploadFile, Uploaded};
@@ -287,17 +288,21 @@ async fn insights_request(record: &UploadRecord, file: &str) -> Result<Insights,
         .map_err(|error| error.to_string())
 }
 
-pub fn prepare(report: &RunReport) -> Result<UploadPreview, String> {
-    crate::desktop::on_worker(prepare_request(report)).map_err(|error| error.to_string())?
+pub fn prepare(runtime: &DesktopRuntime, report: &RunReport) -> Result<UploadPreview, String> {
+    runtime.block_on(prepare_request(report))
 }
-pub fn upload(preview: UploadPreview) -> Result<UploadRecord, String> {
-    crate::desktop::on_worker(upload_request(preview)).map_err(|error| error.to_string())?
+pub fn upload(runtime: &DesktopRuntime, preview: UploadPreview) -> Result<UploadRecord, String> {
+    runtime.block_on(upload_request(preview))
 }
-pub fn delete(ids: &[LogId]) -> Result<(), String> {
-    crate::desktop::on_worker(delete_request(ids)).map_err(|error| error.to_string())?
+pub fn delete(runtime: &DesktopRuntime, ids: &[LogId]) -> Result<(), String> {
+    runtime.block_on(delete_request(ids))
 }
-pub fn insights(record: &UploadRecord, file: &str) -> Result<Insights, String> {
-    crate::desktop::on_worker(insights_request(record, file)).map_err(|error| error.to_string())?
+pub fn insights(
+    runtime: &DesktopRuntime,
+    record: &UploadRecord,
+    file: &str,
+) -> Result<Insights, String> {
+    runtime.block_on(insights_request(record, file))
 }
 
 #[cfg(test)]

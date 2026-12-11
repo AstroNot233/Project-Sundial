@@ -43,9 +43,7 @@ impl Network for UnimplementedNetwork {
 #[derive(Debug, Clone)]
 pub struct ReqwestNetwork {
     client: reqwest::Client,
-    file_auto: file_pool::FilePool,
-    file_http1: reqwest::Client,
-    file_http2: file_pool::FilePool,
+    files: Arc<file_pool::FileClients>,
     mirrors: Option<Arc<mirrors::Mirrors>>,
     request_policy: Option<fn(&Url) -> bool>,
     range_redirect: Option<transfer::RangeRedirect>,
@@ -55,9 +53,11 @@ impl ReqwestNetwork {
     /// A provider that sends every request through `client`.
     pub fn new(client: reqwest::Client) -> Self {
         Self {
-            file_auto: file_pool::FilePool::single(client.clone()),
-            file_http1: client.clone(),
-            file_http2: file_pool::FilePool::single(client.clone()),
+            files: Arc::new(file_pool::FileClients::ready(file_pool::FileTransports {
+                auto: file_pool::FilePool::single(client.clone()),
+                http1: client.clone(),
+                http2: file_pool::FilePool::single(client.clone()),
+            })),
             client,
             mirrors: None,
             request_policy: None,
@@ -105,37 +105,29 @@ impl ReqwestNetwork {
     ) -> Result<Self, FetchError> {
         use std::time::Duration;
 
-        let resolver = Arc::new(dns::DohResolver::new(config)?);
-        let user_agent = format!(
-            "Axolotl-Launcher/{} ({})",
-            env!("CARGO_PKG_VERSION"),
-            std::env::consts::OS
-        );
-        let builder = || {
-            reqwest::Client::builder()
-                .dns_resolver(resolver.clone())
-                .user_agent(&user_agent)
-                .redirect(redirect_policy(allow))
-                .pool_idle_timeout(Duration::from_secs(15 * 60))
-                .connect_timeout(Duration::from_secs(15))
-        };
-        let build = |builder: reqwest::ClientBuilder| {
-            builder
-                .build()
-                .map_err(|error| FetchError::Fatal(error.to_string()))
+        let factory = file_pool::ClientFactory {
+            resolver: Arc::new(dns::DohResolver::new(config)?),
+            user_agent: format!(
+                "Axolotl-Launcher/{} ({})",
+                env!("CARGO_PKG_VERSION"),
+                std::env::consts::OS
+            ),
+            allow,
         };
         let range_redirect = range_redirect_host
             .zip(allow)
             .map(|(host, allow)| {
-                build(builder().redirect(reqwest::redirect::Policy::none()))
-                    .map(|client| transfer::RangeRedirect::new(host, client, allow))
+                file_pool::build_client(
+                    factory
+                        .builder()
+                        .redirect(reqwest::redirect::Policy::none()),
+                )
+                .map(|client| transfer::RangeRedirect::new(host, client, allow))
             })
             .transpose()?;
         Ok(Self {
-            client: build(builder().timeout(Duration::from_secs(120)))?,
-            file_auto: file_pool::FilePool::build(builder)?,
-            file_http1: build(builder().http1_only())?,
-            file_http2: file_pool::FilePool::build(|| builder().http2_prior_knowledge())?,
+            client: file_pool::build_client(factory.builder().timeout(Duration::from_secs(120)))?,
+            files: Arc::new(file_pool::FileClients::lazy(factory)),
             mirrors: Some(Arc::new(mirrors::Mirrors::new(settings))),
             request_policy: allow,
             range_redirect,
@@ -300,6 +292,7 @@ async fn open_download_inner(
     range: Option<RangeRequest<'_>>,
 ) -> Result<DownloadResponse<impl DownloadBody>, FetchError> {
     network.check_target(url)?;
+    let files = network.files.get()?;
     let open = async |client: &reqwest::Client, version| {
         transfer::open(
             client,
@@ -313,16 +306,16 @@ async fn open_download_inner(
     };
     let response = match protocol {
         DownloadProtocol::Automatic => {
-            network
-                .file_auto
+            files
+                .auto
                 .send(url, async |client| open(client, None).await)
                 .await
         }
-        DownloadProtocol::Http1 => open(&network.file_http1, Some(reqwest::Version::HTTP_11)).await,
+        DownloadProtocol::Http1 => open(&files.http1, Some(reqwest::Version::HTTP_11)).await,
         DownloadProtocol::Http2 => {
             let version = Some(reqwest::Version::HTTP_2);
-            network
-                .file_http2
+            files
+                .http2
                 .send(url, async |client| open(client, version).await)
                 .await
         }

@@ -34,6 +34,23 @@ pub struct InstanceSelection {
 }
 
 impl InstanceSelection {
+    /// Reserves a selection observation on the selected instance's root.
+    pub fn prepare(
+        root: &InstanceRoot,
+        data: &DataRoot,
+        events: &DesktopEvents,
+        previous: Option<InstanceId>,
+        selected: Option<InstanceId>,
+        origin: EventOrigin,
+    ) -> Result<Option<Self>, ReserveError> {
+        if previous == selected {
+            return Ok(None);
+        }
+        let slot = events.try_reserve(root.scope(data, events))?;
+        let event = slot.envelope(origin, InstanceSessionApplied(selected), None);
+        Ok(Some(Self { slot, event }))
+    }
+
     pub fn applied(self) {
         publish_reserved(self.slot, self.event);
     }
@@ -61,24 +78,5 @@ impl InstanceSelectionSlot {
             .envelope(origin, InstanceSessionApplied(selected), None);
         publish_reserved(self.0, event);
         true
-    }
-}
-
-impl InstanceRoot {
-    /// Capacity for one selection observation on the selected instance's root.
-    pub fn prepare_selection(
-        &self,
-        data: &DataRoot,
-        events: &DesktopEvents,
-        previous: Option<InstanceId>,
-        selected: Option<InstanceId>,
-        origin: EventOrigin,
-    ) -> Result<Option<InstanceSelection>, ReserveError> {
-        if previous == selected {
-            return Ok(None);
-        }
-        let slot = events.try_reserve(self.scope(data, events))?;
-        let event = slot.envelope(origin, InstanceSessionApplied(selected), None);
-        Ok(Some(InstanceSelection { slot, event }))
     }
 }

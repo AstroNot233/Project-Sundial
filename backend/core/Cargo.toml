@@ -20,10 +20,13 @@ axlauncher_content_index = { workspace = true }
 axlauncher_content_names = { workspace = true }
 axlauncher_crash_analysis = { workspace = true }
 axlauncher_domain = { workspace = true }
+axlauncher_download_engine = { workspace = true }
 axlauncher_download_spi = { workspace = true }
 axlauncher_event = { workspace = true }
 axlauncher_install = { workspace = true }
+axlauncher_install_runtime = { workspace = true }
 axlauncher_instance_content = { workspace = true }
+axlauncher_java_discovery = { workspace = true }
 axlauncher_launch = { workspace = true }
 axlauncher_loader = { workspace = true }
 axlauncher_log_share = { workspace = true }
@@ -51,7 +54,6 @@ url = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
-axlauncher_download_engine = { workspace = true }
 zip = { workspace = true }
 
 [lints]

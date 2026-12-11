@@ -12,7 +12,7 @@ use std::{
 
 use axlauncher_core::desktop::{
     events::{DesktopEvents, DesktopLifecycle},
-    instances::{DesktopInstances, InstanceCommitted, InstanceSessionApplied},
+    instances::{DesktopInstances, InstanceCommitted, InstanceSelection, InstanceSessionApplied},
     launching::{LaunchFailureKind, LaunchJob, LaunchOutcome, Player},
 };
 use axlauncher_event::{
@@ -27,7 +27,8 @@ use gpui::TestAppContext;
 
 use super::*;
 use crate::launches;
-use axlauncher_core::desktop::instance_model::{InstanceId, InstanceRoot, discover_root};
+use axlauncher_core::desktop::instance_discovery::discover_root;
+use axlauncher_core::desktop::instance_model::{InstanceId, InstanceRoot};
 
 #[path = "event_subscriptions/delivery.rs"]
 mod delivery;
@@ -262,16 +263,16 @@ fn latest_subscriptions_coalesce_a_state_storm() {
         } else {
             (first, second)
         };
-        let event = InstanceRoot::Workspace
-            .prepare_selection(
-                &data.clone().into(),
-                &events,
-                Some(previous),
-                Some(selected),
-                EventOrigin::User,
-            )
-            .unwrap()
-            .unwrap();
+        let event = InstanceSelection::prepare(
+            &InstanceRoot::Workspace,
+            &data.clone().into(),
+            &events,
+            Some(previous),
+            Some(selected),
+            EventOrigin::User,
+        )
+        .unwrap()
+        .unwrap();
         event.applied();
     }
     wait_for_count_without_pumping(&observed, 32);

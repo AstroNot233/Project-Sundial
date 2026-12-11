@@ -4,17 +4,13 @@
 //! Desktop profile mutations and session selection observations.
 
 use std::hash::{BuildHasher, RandomState};
-use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 use std::{fmt, io};
 
 use axlauncher_domain::memory::MaximumHeap;
-use axlauncher_event::{
-    EventCategory, EventMetadata, EventOrigin, EventPayload, EventScope, LifecyclePhase,
-    Reservation, ReserveError,
-};
+use axlauncher_event::{EventMetadata, EventScope, ReserveError};
 use axlauncher_observability::metric;
 use axlauncher_state::profile::{
     self, Game, Profile, ProfileFolderName, ProfileWriteError, StagedProfile,
@@ -24,9 +20,14 @@ use axlauncher_storage::{DataDir, DataPath, FolderRemoval};
 pub use axlauncher_domain::{is_version_id, is_visible_instance_name};
 
 use super::data::{DataRoot, GameSelection};
-use super::events::{DesktopEvents, RootEvents, RootScope, publish_reserved};
+use super::events::{DesktopEvents, RootEvents, RootScope};
 
-use super::instance_model::{InstanceDiscovery, InstanceId, InstanceRoot, discover_root};
+use super::instance_model::{InstanceId, InstanceRoot};
+
+#[path = "instances/commits.rs"]
+mod commits;
+pub(super) use commits::{CommitSelection, InstanceCommits};
+pub use commits::{InstanceCommitted, RootUpdate};
 
 /// The disposition of an instance folder after a successful removal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,38 +127,6 @@ impl InstanceCommit {
     pub const fn change(self) -> InstanceChange {
         self.change
     }
-}
-
-/// A profile write and the reserved capacity for a possible selection it induces.
-#[derive(Clone)]
-pub struct InstanceCommitted {
-    commit: InstanceCommit,
-    selection: Arc<Mutex<Option<InstanceSelectionSlot>>>,
-    discovery: Option<Arc<InstanceDiscovery>>,
-}
-
-impl InstanceCommitted {
-    pub const fn commit(&self) -> InstanceCommit {
-        self.commit
-    }
-
-    pub fn discovery(&self) -> Option<Arc<InstanceDiscovery>> {
-        self.discovery.clone()
-    }
-
-    /// The active projection consumes the slot before handing the event to its view.
-    pub fn take_selection_slot(&self) -> Option<InstanceSelectionSlot> {
-        self.selection
-            .lock()
-            .expect("instance selection slot")
-            .take()
-    }
-}
-
-impl EventPayload for InstanceCommitted {
-    const CATEGORY: EventCategory = EventCategory::Instance;
-    const PHASE: LifecyclePhase = LifecyclePhase::Observed;
-    const SCHEMA_VERSION: NonZeroU16 = crate::desktop::EVENT_SCHEMA_VERSION;
 }
 
 /// Binds desktop instance writes to an immutable directory snapshot.
@@ -342,65 +311,6 @@ impl DesktopInstances {
     }
 }
 
-pub(super) struct InstanceCommits<'root> {
-    data: &'root DataDir,
-    events: &'root DesktopEvents,
-    root: &'root RootEvents,
-    tree: &'root InstanceRoot,
-    data_root: RootScope,
-    _order: MutexGuard<'root, ()>,
-    commit: Reservation,
-    selection: Option<InstanceSelectionSlot>,
-}
-
-pub(super) enum CommitSelection {
-    MayChange,
-    Preserve,
-}
-
-impl InstanceCommits<'_> {
-    pub(super) fn publish(self, instance: Option<InstanceId>, change: InstanceChange) {
-        self.publish_caused(instance, change, None);
-    }
-
-    pub(super) fn publish_caused(
-        self,
-        instance: Option<InstanceId>,
-        change: InstanceChange,
-        cause: Option<&EventMetadata>,
-    ) {
-        let commit = InstanceCommit {
-            data_root: self.data_root,
-            instance,
-            change,
-        };
-        let committed = InstanceCommitted {
-            commit,
-            selection: Arc::new(Mutex::new(self.selection)),
-            discovery: match change {
-                InstanceChange::JavaPreferenceChanged { .. }
-                | InstanceChange::JavaCatalogChanged => None,
-                _ => Some(Arc::new(discover_root(self.data, self.tree))),
-            },
-        };
-        let version = self.root.advance_state_version();
-        let event = self
-            .commit
-            .envelope(EventOrigin::User, committed, cause)
-            .with_state_version(version);
-        self.events
-            .metrics()
-            .counter(metric::INSTANCE_COMMITS)
-            .inc();
-        tracing::info!(
-            state_version = version.get(),
-            instance_change = change_kind(change),
-            "instance committed"
-        );
-        publish_reserved(self.commit, event);
-    }
-}
-
 fn record_storage_write(events: &DesktopEvents, started: Instant, success: bool) {
     let metrics = events.metrics();
     metrics
@@ -413,21 +323,6 @@ fn record_storage_write(events: &DesktopEvents, started: Instant, success: bool)
     metrics
         .histogram(metric::STORAGE_DURATION)
         .observe(started.elapsed());
-}
-
-const fn change_kind(change: InstanceChange) -> &'static str {
-    match change {
-        InstanceChange::Created(_) => "created",
-        InstanceChange::Installed => "installed",
-        InstanceChange::Upgraded => "upgraded",
-        InstanceChange::Renamed { .. } => "renamed",
-        InstanceChange::HeapChanged(_) => "heap",
-        InstanceChange::IsolationChanged(_) => "isolation",
-        InstanceChange::PackUnlinked => "pack-unlinked",
-        InstanceChange::JavaPreferenceChanged { .. } => "java-preference",
-        InstanceChange::JavaCatalogChanged => "java-catalog",
-        InstanceChange::Removed(_) => "removed",
-    }
 }
 
 fn profile_id(id: &str) -> InstanceId {

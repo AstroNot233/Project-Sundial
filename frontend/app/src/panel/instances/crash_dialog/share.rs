@@ -6,6 +6,7 @@ use std::{
     rc::Rc,
 };
 
+use axlauncher_core::desktop::DesktopRuntime;
 use axlauncher_core::desktop::log_share::{self, UploadPreview, UploadRecord};
 use axlauncher_ui::{
     App, AppContext, Button, ClipboardItem, DialogFooter, ElementId, Label, NotificationType,
@@ -95,7 +96,7 @@ fn confirm_upload(preview: &RefCell<Option<UploadPreview>>, window: &mut Window,
     run_request(
         window,
         cx,
-        move || log_share::upload(preview),
+        move |runtime| log_share::upload(runtime, preview),
         |result, window, cx| {
             finish_request(result, open_result, window, cx);
         },
@@ -204,7 +205,7 @@ fn fetch_insights(record: UploadRecord, file: String, window: &Window, cx: &App)
     run_request(
         window,
         cx,
-        move || log_share::insights(&record, &file),
+        move |runtime| log_share::insights(runtime, &record, &file),
         |result, window, cx| finish_request(result, open_insights, window, cx),
     );
 }
@@ -259,7 +260,7 @@ fn delete_upload(
     run_request(
         window,
         cx,
-        move || log_share::delete(&[id]),
+        move |runtime| log_share::delete(runtime, &[id]),
         move |result, window, cx| {
             finish_deletion(&deletion, result, window, cx);
         },
@@ -296,10 +297,11 @@ fn finish_deletion(
 fn run_request<T: Send + 'static>(
     window: &Window,
     cx: &App,
-    request: impl FnOnce() -> Result<T, String> + Send + 'static,
+    request: impl FnOnce(&DesktopRuntime) -> Result<T, String> + Send + 'static,
     completed: impl FnOnce(Result<T, String>, &mut Window, &mut App) + 'static,
 ) {
-    let work = cx.background_spawn(async move { request() });
+    let runtime = super::log_share_runtime(cx);
+    let work = cx.background_spawn(async move { request(&runtime) });
     window
         .spawn(cx, async move |cx| {
             let result = work.await;

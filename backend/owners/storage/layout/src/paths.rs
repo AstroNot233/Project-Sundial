@@ -3,7 +3,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::documents::{Document, ManagedFile, Scope};
+use crate::documents::{Document, ManagedFile};
 use crate::file_lock::LockError;
 use crate::game_dir::GameDir;
 use crate::minecraft::{NATIVE_ARCHIVE_CACHE, WORKSPACE_DIRECTORY};
@@ -228,23 +228,20 @@ impl DataDir {
 
     /// Resolves a launcher-owned document in its scope.
     pub fn document(&self, document: Document) -> PathBuf {
-        document.path(self.document_directory(document.scope()))
+        document.path(self.settings_directory())
     }
 
     /// Serializes document writers in the same directory as the document.
     pub fn lock_document(&self, document: Document) -> Result<fs::File, LockError> {
-        document.lock(self.document_directory(document.scope()))
+        document.lock(self.settings_directory())
     }
 
     pub fn settings_quarantine(&self, index: usize) -> PathBuf {
-        ManagedFile::SettingsQuarantine(index).path(self.document_directory(Scope::Config))
+        ManagedFile::SettingsQuarantine(index).path(self.settings_directory())
     }
 
-    fn document_directory(&self, scope: Scope) -> &Path {
-        match scope {
-            Scope::Config => &self.config.settings,
-            Scope::Machine => self.path(DataPath::Cache),
-        }
+    fn settings_directory(&self) -> &Path {
+        &self.config.settings
     }
 
     /// A private scratch directory removed when the returned handle is dropped.

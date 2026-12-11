@@ -10,7 +10,6 @@
   pkgs,
   version,
   meta,
-  smokeWorker,
   target,
 }:
 pkgs.runCommand "axlauncher-portable-${version}"
@@ -50,9 +49,7 @@ pkgs.runCommand "axlauncher-portable-${version}"
     # Workers are loaded after the platform binary and can need libraries the
     # binary itself does not list. Collect those dependencies before dropping
     # the store rpaths.
-    for image in "${newest.workerProbe}/java-discovery-image" \
-      "${newest.workerProbe}/libmodrinth.so" \
-      "${newest.installImage}/libinstall.so"; do
+    for image in "${newest.workerProbe}/accounts-image"; do
       "$loader" --library-path "$libdirs" --list "$image" > worker-store.txt
       if grep -q 'not found' worker-store.txt; then
         cat worker-store.txt >&2
@@ -107,32 +104,29 @@ pkgs.runCommand "axlauncher-portable-${version}"
     # The bogus-worker probe above already covers exec without a shell.
     # The probe image is a build input only, not part of the portable tree.
     scratch=$(mktemp -d)
-    cp ${newest.workerProbe}/java-discovery-image "$scratch/libjava-discovery.so"
+    cp ${newest.workerProbe}/accounts-image "$scratch/libaccounts.so"
     status=0
     printf '\012\000\000\000"Shutdown"' |
       AXLAUNCHER_LOG_FILE=off AXLAUNCHER_LOG_ROOT="$scratch/logs" \
-        AXLAUNCHER_LOG_KIND=java-discovery \
-        "$out/bin/axlauncher" --axlauncher-worker java-discovery \
-        "$scratch/libjava-discovery.so" > "$scratch/java-discovery.frame" || status=$?
+        AXLAUNCHER_LOG_KIND=accounts \
+        "$out/bin/axlauncher" --axlauncher-worker accounts \
+        "$scratch/libaccounts.so" > "$scratch/accounts.frame" || status=$?
     if [ "$status" -ne 0 ]; then
-      echo "The Java discovery worker exited with status $status." >&2
-      od -An -tx1 "$scratch/java-discovery.frame" >&2
+      echo "The accounts worker exited with status $status." >&2
+      od -An -tx1 "$scratch/accounts.frame" >&2
       exit 1
     fi
-    if ! printf '\007\000\000\000"Ready"' | cmp - "$scratch/java-discovery.frame"; then
-      echo "The Java discovery worker did not return the expected Ready frame." >&2
-      od -An -tx1 "$scratch/java-discovery.frame" >&2
+    if ! printf '\007\000\000\000"Ready"' | cmp - "$scratch/accounts.frame"; then
+      echo "The accounts worker did not return the expected Ready frame." >&2
+      od -An -tx1 "$scratch/accounts.frame" >&2
       exit 1
     fi
 
-    ${smokeWorker}
-    image="${newest.installImage}/libinstall.so"
-    if readelf -d "$image" | grep -q 'NEEDED.*liblzma'; then
-      echo "The embedded installer links a non-bundled liblzma" >&2
+    # Installation runs in the launcher, so its xz decoder must stay static.
+    if readelf -d "$out/libexec/axlauncher" | grep -q 'NEEDED.*liblzma'; then
+      echo "The launcher links a non-bundled liblzma" >&2
       exit 1
     fi
-    smoke_worker "$out/bin/axlauncher" install "$image"
-    smoke_worker "$out/bin/axlauncher" modrinth "${newest.workerProbe}/libmodrinth.so"
 
     install -Dm644 resolved.txt "$out/share/doc/linked-libraries.txt"
     # Every step above runs only if the heredoc closed; the doc file proves it did.

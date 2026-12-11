@@ -1,6 +1,4 @@
-use std::fs::File;
 use std::io::{self, Write};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -20,7 +18,6 @@ impl<Reply> Running<Reply> {
         mut process: Process,
         scratch: tempfile::TempDir,
         closed: &AtomicBool,
-        writer_lock: Option<Arc<[File]>>,
     ) {
         self.wait_process(&mut process, closed);
         if !self.diagnostics.wait(DIAGNOSTICS_TIMEOUT) {
@@ -31,16 +28,11 @@ impl<Reply> Running<Reply> {
                 "embedded worker diagnostics did not close before the drain timeout"
             );
         }
-        let cleanup = scratch.close().and_then(|()| process.check_exit());
+        let cleanup = scratch.close();
         let result = cleanup.map_err(|error| error.to_string());
         let clean = result.is_ok();
         drop(process);
-        drop(writer_lock);
-        {
-            let mut state = self.state.lock().expect("worker state");
-            state.abandoned.clear();
-            *self.reaped.lock().expect("worker reaper") = Some(result);
-        }
+        *self.reaped.lock().expect("worker reaper") = Some(result);
         self.exited.send_replace(true);
         self.finished.notify_all();
         self.observe(super::lifecycle::LifecycleMachine::crash_before_reap);
@@ -118,15 +110,6 @@ impl<Reply> Running<Reply> {
         self.reaped.try_lock().is_ok_and(|reaped| reaped.is_some())
     }
 
-    pub(super) fn wait_until_reaped(&self) {
-        let exit = self.reaped.lock().expect("worker reaper");
-        drop(
-            self.finished
-                .wait_while(exit, |exit| exit.is_none())
-                .expect("wait for worker"),
-        );
-    }
-
     fn stop_expired(&self) -> bool {
         self.state
             .lock()
@@ -169,14 +152,7 @@ impl<Reply> Running<Reply> {
     }
 
     fn abandon_requests(&self, state: &mut State<Reply>) {
-        let exited = *self.exited.borrow();
-        let State {
-            requests,
-            abandoned,
-            ..
-        } = state;
-        for (_, mut pending) in requests.drain() {
-            abandoned.extend(pending.lock.take().filter(|_| !exited));
+        for (_, mut pending) in state.requests.drain() {
             pending.deliver(Event::Disconnected);
         }
     }

@@ -21,7 +21,7 @@ fn an_installed_game_with_missing_java_admits_runtime_preparation() {
         SettingsSnapshot::download_options(None),
     );
     assert!(
-        matches!(result, Err(LaunchFailure::Failed(reason)) if reason.contains("embedded installation worker"))
+        matches!(result, Err(LaunchFailure::Failed(reason)) if reason.contains("installation is not enabled"))
     );
     let (_, tasks) = events.download_center().snapshot();
     assert!(tasks.iter().any(|task| task.kind()

@@ -11,6 +11,7 @@ mod finalize;
 mod roots;
 
 pub use super::downloads::DownloadOptions;
+pub use super::instance_settings::GlobalHeap;
 pub use axlauncher_domain::{
     memory::{MaximumHeap, MemoryAllocation},
     normalize_game_language,
@@ -20,7 +21,6 @@ pub use axlauncher_state::{
     DownloadSource, LauncherLanguage, MinecraftRoot, SETTINGS_SCHEMA_VERSION, SourcePreference,
     ThemeChoice,
 };
-pub use axlauncher_worker::instance_settings::GlobalHeap;
 pub use command::{
     SettingsChangeView, SettingsCommandError, SettingsCommitted, SettingsOutcome, SettingsReply,
     SettingsRequest, SettingsRequestSettled,

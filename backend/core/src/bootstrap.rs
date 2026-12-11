@@ -17,7 +17,8 @@ use axlauncher_storage::{DataDir, DataPath};
 use super::content::ContentClient;
 pub use super::data::DataRoot;
 use super::events::{DesktopEvents, DesktopLifecycle, Stage, StageStatus};
-use super::instance_model::{InstanceDiscovery, InstanceRoot, discover_roots};
+use super::instance_discovery::discover_roots;
+use super::instance_model::{InstanceDiscovery, InstanceRoot};
 use super::modpacks::ModpackClient;
 use super::settings::{SettingsClient, SettingsOriginView, SettingsSnapshot, WorkspaceAction};
 use super::workspace_relocation::WorkspaceRelocationClient;
@@ -63,9 +64,6 @@ fn load_workspace(mut paths: DataDir, settings: SettingsSnapshot) -> StartupStat
             settings: Some(settings),
             notice: Some(format!("Cannot open workspace {workspace}: {error}")),
         };
-    }
-    if let Err(error) = axlauncher_content_names::NameIndex::embedded(&paths) {
-        tracing::warn!(%error, "could not prepare the content names cache");
     }
     StartupState {
         paths: Some(paths.into()),

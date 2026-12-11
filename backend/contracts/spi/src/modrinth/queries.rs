@@ -55,21 +55,25 @@ impl CountryCode {
     }
 }
 
+const DAY_HOURS: i64 = 24;
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RevenueRange {
-    #[serde(default, with = "time::serde::rfc3339::option")]
-    pub start: Option<time::OffsetDateTime>,
-    #[serde(default, with = "time::serde::rfc3339::option")]
-    pub end: Option<time::OffsetDateTime>,
+    #[serde(default)]
+    pub start: Option<jiff::Timestamp>,
+    #[serde(default)]
+    pub end: Option<jiff::Timestamp>,
 }
 
 impl RevenueRange {
     pub(super) fn validate(&self) -> Result<(), CatalogError> {
-        let now = time::OffsetDateTime::now_utc();
-        let start = self.start.unwrap_or(now - time::Duration::days(30));
+        let now = jiff::Timestamp::now();
+        let start = self
+            .start
+            .unwrap_or(now - jiff::SignedDuration::from_hours(DAY_HOURS * 30));
         let end = self.end.unwrap_or(now);
-        if end < start || (end - start).whole_days() > 366 {
+        if end < start || end.duration_since(start).as_hours() > DAY_HOURS * 366 {
             return Err(CatalogError::InvalidRequest);
         }
         Ok(())

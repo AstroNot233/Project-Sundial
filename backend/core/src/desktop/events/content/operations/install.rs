@@ -69,10 +69,10 @@ async fn stage_install(
         .map_err(file_failure)?;
     let cancel = stages.cancellation();
     let modern = stage
-        .pack_downloader(&data, PackOrigins::Modrinth)
+        .pack_downloader(PackOrigins::Modrinth)
         .with_cancellation(cancel.clone());
     let forge = stage
-        .pack_downloader(&data, PackOrigins::CurseForge)
+        .pack_downloader(PackOrigins::CurseForge)
         .with_cancellation(cancel);
     download_all(&plan, directory.path(), [&modern, &forge]).await?;
     Ok(StagedInstall {

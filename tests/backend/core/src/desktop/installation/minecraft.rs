@@ -8,7 +8,8 @@ use axlauncher_storage::VersionPath;
 
 use super::*;
 use crate::desktop::events::DesktopLifecycle;
-use crate::desktop::instance_model::{InstanceRoot, discover_root};
+use crate::desktop::instance_discovery::discover_root;
+use crate::desktop::instance_model::InstanceRoot;
 use crate::desktop::modpacks::ModpackProgressEvent;
 use crate::desktop::settings::SettingsSnapshot;
 use crate::desktop::{bootstrap::load_startup_with_events, settings::SettingsRequest};

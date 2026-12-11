@@ -8,7 +8,8 @@ use axlauncher_state::profile::{ContentFileStamp, ContentRemoval, ContentReplace
 use axlauncher_storage::{GameAccess, GameDir, GameLayout, VersionPath};
 
 use super::*;
-use crate::desktop::instance_model::{InstanceRoot, discover_root};
+use crate::desktop::instance_discovery::discover_root;
+use crate::desktop::instance_model::InstanceRoot;
 use crate::desktop::{bootstrap::load_startup_with_events, settings::SettingsRequest};
 
 struct Minecraft {

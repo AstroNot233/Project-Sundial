@@ -8,17 +8,17 @@ use std::path::Path;
 
 use axlauncher_event::{EventId, EventScope, Reservation, ReserveError};
 pub use axlauncher_install::prepare::Progress;
+use axlauncher_install_runtime::session as worker;
 use axlauncher_observability::operation_span;
 use axlauncher_spi::LoaderKind;
 use axlauncher_state::profile::{self, Game};
 use axlauncher_storage::{DataDir, DataPath};
-use axlauncher_worker::installation as worker;
 use uuid::Uuid;
 
 use super::{
     events::DesktopEvents,
     instance_model::{Instance, InstanceId},
-    java, on_worker,
+    java,
     settings::DownloadOptions,
     workspace_relocation::lock_active_workspace,
 };
@@ -310,23 +310,18 @@ impl InstallRequest {
             return Err("Installation cancelled.".into());
         }
         let command = configure(worker::Command::new(
-            &self.data,
             self.target.0.clone(),
             self.options.mirrors(),
+            axlauncher_worker::dns_resolution(),
             axlauncher_download_spi::DEFAULT_CONCURRENCY,
             java::install_snapshot(&self.data),
         ))?
         .with_workspace_lock(workspace)?;
-        on_worker(worker::install_traced(
-            Some(observation.trace()),
+        crate::desktop::system_access::check_install()?;
+        self.events.runtime().block_on(worker::install(
             &self.data,
             command,
-            |_| {
-                Ok(stages
-                    .stage(tracking.active()?)
-                    .downloader(&self.options, &self.data)
-                    .into_worker())
-            },
+            || Ok(stages.stage(tracking.active()?).downloader(&self.options)),
             cancellation,
             |path, major| java::register_provisioned(&self.data, &path, major),
             |update| {
@@ -334,7 +329,6 @@ impl InstallRequest {
                 observation.update(update, report);
             },
         ))
-        .map_err(|error| error.to_string())?
     }
 }
 

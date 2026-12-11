@@ -7,36 +7,17 @@ use std::sync::Arc;
 use crate::account_client;
 use crate::accounts::Reply;
 use crate::client::Service;
-use crate::java_discovery;
 use crate::native::{self, Image, WORKER_ARGUMENT};
-use crate::{instance_settings, modrinth, settings_client};
 
 #[derive(Clone, Copy)]
 pub struct Images {
-    pub downloads: Image,
     pub accounts: Image,
-    pub java_discovery: Image,
-    pub instance_settings: Image,
-    pub install: Image,
-    pub modrinth: Image,
 }
 
 impl Images {
-    pub const fn new(
-        downloads: &'static [u8],
-        accounts: &'static [u8],
-        java_discovery: &'static [u8],
-        instance_settings: &'static [u8],
-        install: &'static [u8],
-        modrinth: &'static [u8],
-    ) -> Self {
+    pub const fn new(accounts: &'static [u8]) -> Self {
         Self {
-            downloads: Image::new(WorkerLibrary::Downloads, downloads),
             accounts: Image::new(WorkerLibrary::Accounts, accounts),
-            java_discovery: Image::new(WorkerLibrary::JavaDiscovery, java_discovery),
-            instance_settings: Image::new(WorkerLibrary::InstanceSettings, instance_settings),
-            install: Image::new(WorkerLibrary::Install, install),
-            modrinth: Image::new(WorkerLibrary::Modrinth, modrinth),
         }
     }
 
@@ -53,37 +34,16 @@ impl Images {
     }
 
     fn configure_services(self, executable: Result<PathBuf, String>) {
-        crate::downloads::configure(self.downloads, executable.clone());
-        java_discovery::configure(self.java_discovery, executable.clone());
-        settings_client::configure(self.instance_settings, executable.clone());
-        account_client::configure(self.accounts, executable.clone());
-        modrinth::configure(self.modrinth, executable.clone());
-        crate::installer_client::configure(self.install, executable);
+        account_client::configure(self.accounts, executable);
     }
 
     /// Stops intake for every embedded worker without waiting for reaping.
     pub fn begin_shutdown() -> WorkerShutdown {
         let accounts = account_client::take_workers();
-        let settings = settings_client::take_workers();
-        let catalogs = modrinth::take_workers();
-        let installs = crate::installer_client::close();
-        crate::downloads::close();
-        java_discovery::close();
         for worker in &accounts {
             worker.close();
         }
-        for worker in &settings {
-            worker.close();
-        }
-        for worker in &catalogs {
-            worker.close();
-        }
-        WorkerShutdown {
-            accounts,
-            settings,
-            catalogs,
-            installs,
-        }
+        WorkerShutdown { accounts }
     }
 
     /// Recognizes worker mode before opening a GUI or reading user settings.
@@ -105,16 +65,10 @@ impl Images {
         else {
             return crate::server::startup_failed("invalid worker arguments");
         };
-        let Some(image) = [
-            self.downloads,
-            self.accounts,
-            self.java_discovery,
-            self.instance_settings,
-            self.install,
-            self.modrinth,
-        ]
-        .into_iter()
-        .find(|image| image.matches(&kind)) else {
+        let Some(image) = [self.accounts]
+            .into_iter()
+            .find(|image| image.matches(&kind))
+        else {
             return crate::server::startup_failed("unknown embedded worker");
         };
         native::run(image, Path::new(&path)).unwrap_or_else(crate::server::startup_failed)
@@ -124,9 +78,6 @@ impl Images {
 /// Intake already stopped; waits for every process and its scratch files.
 pub struct WorkerShutdown {
     accounts: Vec<Arc<Service<Reply>>>,
-    settings: Vec<Arc<Service<instance_settings::Reply>>>,
-    catalogs: Vec<Arc<Service<modrinth::Reply>>>,
-    installs: crate::installer_client::InstallShutdown,
 }
 
 impl WorkerShutdown {
@@ -134,15 +85,6 @@ impl WorkerShutdown {
         for worker in self.accounts {
             worker.close_and_wait();
         }
-        for worker in self.settings {
-            worker.close_and_wait();
-        }
-        for worker in self.catalogs {
-            worker.close_and_wait();
-        }
-        crate::downloads::wait_closed();
-        java_discovery::wait_closed();
-        self.installs.reap();
     }
 }
 

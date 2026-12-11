@@ -14,11 +14,6 @@ pub(super) enum Input<Command> {
         #[serde(default)]
         trace: Option<TraceContext>,
     },
-    Callback {
-        id: u64,
-        callback: u64,
-        response: serde_json::Value,
-    },
     Cancel {
         id: u64,
     },

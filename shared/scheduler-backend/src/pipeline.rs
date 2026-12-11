@@ -229,8 +229,7 @@ where
         };
         let (delivery, result) = publish_once(&*self.finalizer, slot, &command, result);
         if delivery.wait().await.is_err() {
-            self.finalizer
-                .diverged(command.metadata(), "terminal delivery was interrupted");
+            tracing::warn!(event_id = ?command.metadata().id, "terminal delivery interrupted");
         }
         if std::panic::catch_unwind(AssertUnwindSafe(|| self.finalizer.observe(observation)))
             .is_err()

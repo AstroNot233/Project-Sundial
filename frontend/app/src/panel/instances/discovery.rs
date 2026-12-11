@@ -1,16 +1,19 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use axlauncher_core::desktop::bootstrap::DataRoot;
 use axlauncher_core::desktop::events::DesktopEvents;
 use axlauncher_core::desktop::instance_model::{
-    Instance, InstanceDiscovery, InstanceId, InstanceRoot,
+    Instance, InstanceDiscovery, InstanceId, InstanceRoot, WorkspaceEntryStamp,
 };
 use axlauncher_core::desktop::instance_queries::{
     DirectoryCheck, DirectoryUpdate, InstanceReadError, check_directories,
 };
+use axlauncher_core::desktop::instances::RootUpdate;
 use axlauncher_ui::{Context, Task};
 
 use super::RootView;
@@ -22,16 +25,10 @@ pub(in crate::panel) struct InstancesState {
     directory_check_pending: bool,
 }
 
-impl RootView {
-    pub(in crate::panel) fn check_instance_directories(&mut self, cx: &mut Context<'_, Self>) {
-        let Some(paths) = self.paths.clone() else {
-            return;
-        };
-        self.instances
-            .begin_directory_check(|check| Self::read_directories(&self.events, paths, check, cx));
-    }
+type ScanVersions = Vec<(InstanceRoot, Option<NonZeroU64>)>;
 
-    fn read_directories(
+impl RootView {
+    pub(super) fn read_directories(
         events: &DesktopEvents,
         paths: DataRoot,
         check: DirectoryCheck,
@@ -58,8 +55,9 @@ impl RootView {
             cx.notify();
             Vec::new()
         });
-        let (changed, pending) = self.instances.finish_directory_check(updates);
-        if changed {
+        let (scans, pending) = self.instances.finish_directory_check(updates);
+        if !scans.is_empty() {
+            self.record_instance_scans(scans);
             self.directory_snapshot_changed(previous, cx);
         }
         if pending && self.instances_page_is_open() {
@@ -69,7 +67,11 @@ impl RootView {
 }
 
 impl InstancesState {
-    fn begin_directory_check(&mut self, start: impl FnOnce(DirectoryCheck) -> Task<()>) {
+    pub(super) fn checking_directories(&self) -> bool {
+        self.directory_check.is_some()
+    }
+
+    pub(super) fn begin_directory_check(&mut self, start: impl FnOnce(DirectoryCheck) -> Task<()>) {
         if self.directory_check.is_some() {
             self.directory_check_pending = true;
             return;
@@ -82,7 +84,7 @@ impl InstancesState {
         self.directory_check = Some(start(DirectoryCheck::new(roots)));
     }
 
-    fn finish_directory_check(&mut self, updates: Vec<DirectoryUpdate>) -> (bool, bool) {
+    fn finish_directory_check(&mut self, updates: Vec<DirectoryUpdate>) -> (ScanVersions, bool) {
         self.directory_check = None;
         let changed = self.apply_directory_updates(updates);
         (changed, std::mem::take(&mut self.directory_check_pending))
@@ -134,6 +136,49 @@ impl InstancesState {
                 (root, snapshot)
             })
             .collect();
+        self.restore(previous);
+    }
+
+    /// Forces the next directory check to read `root` again in full.
+    pub(super) fn invalidate_root(&mut self, root: &InstanceRoot) {
+        if let Some((_, discovery)) = self
+            .roots
+            .iter_mut()
+            .find(|(candidate, _)| candidate == root)
+        {
+            discovery.invalidate();
+        }
+    }
+
+    /// Applies one commit's root change, patching a single row when it can.
+    pub(super) fn apply_update(&mut self, root: &InstanceRoot, update: RootUpdate) {
+        match update {
+            RootUpdate::Rescanned(discovery) => {
+                self.replace_root(root, Arc::unwrap_or_clone(discovery));
+            }
+            RootUpdate::Entry { instance, stamp } => {
+                self.replace_entry(root, Arc::unwrap_or_clone(instance), stamp);
+            }
+        }
+    }
+
+    fn replace_entry(
+        &mut self,
+        root: &InstanceRoot,
+        instance: Instance,
+        stamp: WorkspaceEntryStamp,
+    ) {
+        let previous = self
+            .selected()
+            .map(|entry| (entry.id(), entry.location().directory().to_path_buf()));
+        let Some((_, discovery)) = self
+            .roots
+            .iter_mut()
+            .find(|(candidate, _)| candidate == root)
+        else {
+            return;
+        };
+        discovery.apply_entry(instance, stamp);
         self.restore(previous);
     }
 
@@ -216,33 +261,34 @@ fn take_snapshot(
 }
 
 impl InstancesState {
-    fn apply_directory_updates(&mut self, updates: Vec<DirectoryUpdate>) -> bool {
+    fn apply_directory_updates(&mut self, updates: Vec<DirectoryUpdate>) -> ScanVersions {
         if updates.is_empty() {
-            return false;
+            return Vec::new();
         }
         let previous = self
             .selected()
             .map(|entry| (entry.id(), entry.location().directory().to_path_buf()));
-        let mut changed = false;
-        for update in updates {
-            changed |= self.apply_directory_update(update);
-        }
-        if changed {
+        let scans: Vec<_> = updates
+            .into_iter()
+            .filter_map(|update| self.apply_directory_update(update))
+            .collect();
+        if !scans.is_empty() {
             self.restore(previous);
         }
-        changed
+        scans
     }
 
-    fn apply_directory_update(&mut self, update: DirectoryUpdate) -> bool {
-        let Some((_, snapshot)) = self
+    fn apply_directory_update(
+        &mut self,
+        update: DirectoryUpdate,
+    ) -> Option<(InstanceRoot, Option<NonZeroU64>)> {
+        let (root, snapshot) = self
             .roots
             .iter_mut()
             .find(|(root, _)| root == update.root())
-            .filter(|(_, snapshot)| update.matches(snapshot))
-        else {
-            return false;
-        };
-        *snapshot = update.into_discovery();
-        true
+            .filter(|(_, snapshot)| update.matches(snapshot))?;
+        let (discovery, version) = update.into_discovery();
+        *snapshot = discovery;
+        Some((root.clone(), version))
     }
 }

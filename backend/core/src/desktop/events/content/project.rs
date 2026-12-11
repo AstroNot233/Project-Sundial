@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use crate::desktop::modrinth::DesktopModrinth;
 use axlauncher_content_index::ContentIndex;
 use axlauncher_domain::content::{Platform, ProjectRef};
 use axlauncher_instance_content::{ProjectRefresh, refresh_with_ports};
 use axlauncher_storage::DataDir;
-use axlauncher_worker::modrinth::DesktopModrinth;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
@@ -44,10 +44,9 @@ async fn refresh_on_worker(
         .filter_map(|(_, row, _)| row.sha1.clone())
         .collect();
     let catalog = match project.platform()? {
-        Platform::Modrinth => Some(DesktopModrinth::new(data).ok()?),
+        Platform::Modrinth => Some(DesktopModrinth),
         Platform::CurseForge => None,
     };
-    let _lease = catalog.as_ref().map(DesktopModrinth::hold);
     let modrinth = catalog.as_ref().map(ModrinthPort);
     refresh_with_ports(
         &index,

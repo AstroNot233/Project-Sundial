@@ -270,9 +270,18 @@ fn a_registered_root_event_refreshes_its_own_rows_and_keeps_the_other_selection(
             assert_ne!(left_id, right.id());
             let root = view.root_for(right);
             let scope = root.scope(&data.clone().into(), &events);
-            let discovery = axlauncher_core::desktop::instance_model::discover_root(&data, &root);
+            let discovery =
+                axlauncher_core::desktop::instance_discovery::discover_root(&data, &root);
             view.instance_committed(
-                (scope, version, commit, None, Some(Arc::new(discovery))),
+                (
+                    scope,
+                    version,
+                    commit,
+                    None,
+                    Some(axlauncher_core::desktop::instances::RootUpdate::Rescanned(
+                        std::sync::Arc::new(discovery),
+                    )),
+                ),
                 cx,
             );
             assert_eq!(view.selected_instance_id(), Some(left_id));
@@ -335,6 +344,32 @@ fn assert_selection(cx: &TestAppContext, view: &Entity<RootView>, directory: Opt
 #[path = "changes/repair.rs"]
 mod repair;
 
+#[test]
+fn only_a_version_gap_counts_as_a_missed_commit() {
+    let version = |value| NonZeroU64::new(value).unwrap();
+    assert!(!super::skips_a_commit(None, version(1)));
+    assert!(super::skips_a_commit(None, version(2)));
+    assert!(!super::skips_a_commit(Some(version(4)), version(5)));
+    assert!(super::skips_a_commit(Some(version(4)), version(7)));
+}
+
+#[test]
+fn selection_cannot_acknowledge_a_missed_commit_but_a_scan_can() {
+    let mut binding = super::InstanceSubscriptions {
+        root: InstanceRoot::Workspace,
+        selected_after: None,
+        last_commit: NonZeroU64::new(1),
+        last_scan: None,
+        _subscriptions: crate::event_subscriptions::PanelSubscriptions::new(EventScope::System),
+    };
+    binding.record_selection(NonZeroU64::new(2));
+    assert!(binding.missed_before(NonZeroU64::new(3).unwrap()));
+    binding.record_scan(NonZeroU64::new(2));
+    assert!(!binding.missed_before(NonZeroU64::new(3).unwrap()));
+    binding.record_scan(NonZeroU64::new(1));
+    assert_eq!(binding.seen(), NonZeroU64::new(2));
+}
+
 fn id(directory: &Path) -> &str {
     directory.file_name().unwrap().to_str().unwrap()
 }
@@ -375,7 +410,7 @@ fn a_folder_move_keeps_the_selected_row_when_a_sibling_shares_its_uuid() {
             let root = InstanceRoot::Workspace;
             view.instances.replace_root(
                 &root,
-                axlauncher_core::desktop::instance_model::discover_root(&paths, &root),
+                axlauncher_core::desktop::instance_discovery::discover_root(&paths, &root),
             );
             assert_eq!(
                 view.instances.selected().unwrap().location().directory(),

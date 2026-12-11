@@ -227,3 +227,76 @@ fn java_preference_observations_follow_changes_and_registration_removal() {
     }
     assert!(updates.try_recv().is_err());
 }
+
+struct Updates(mpsc::Sender<Option<crate::desktop::instances::RootUpdate>>);
+
+impl PostHook<InstanceCommitted> for Updates {
+    async fn after(
+        &self,
+        event: &EventEnvelope<InstanceCommitted>,
+        _: DispatchOutcome,
+    ) -> Result<(), CallbackError> {
+        self.0.send(event.payload().update()).unwrap();
+        Ok(())
+    }
+}
+
+#[test]
+fn an_in_place_rename_patches_only_its_row_and_leaves_external_changes_detectable() {
+    use crate::desktop::instance_discovery::{discover_changed_root, discover_root};
+    use crate::desktop::instance_model::InstanceRoot;
+    use crate::desktop::instances::RootUpdate;
+
+    let root = tempfile::tempdir().unwrap();
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    let events = lifecycle.events();
+    let data = DataDir::isolated(root.path()).unwrap();
+    let instances = DesktopInstances::new(data.clone(), &events);
+    let other = create_profile(&instances, "Other");
+    let directory = create_profile(&instances, "Original");
+    let before = discover_root(&data, &InstanceRoot::Workspace);
+    let previous_scan = before.directory_snapshot().clone();
+    let other_profile = axlauncher_storage::DirectoryDocument::Profile.path(&other);
+    let edited = std::fs::read_to_string(&other_profile)
+        .unwrap()
+        .replace("Other", "External edit");
+    std::fs::write(other_profile, edited).unwrap();
+    let (sender, updates) = mpsc::channel();
+    let _observation = events
+        .register(
+            instances.scope(),
+            Registration::post_hook(
+                CallbackOptions::new("instance-updates-test", 0, DEADLINE),
+                Updates(sender),
+            ),
+        )
+        .unwrap();
+    let target = InstanceTarget::new(
+        &profile::discover(data.path(DataPath::Profiles))
+            .instances
+            .into_iter()
+            .find(|entry| entry.directory == directory)
+            .unwrap(),
+        &data,
+    );
+    commit_name(&instances, &target, "Renamed", &EditCancellation::default()).unwrap();
+    let Some(RootUpdate::Entry { instance, stamp }) = updates.recv_timeout(DEADLINE).unwrap()
+    else {
+        panic!("an in-place rename must publish one entry");
+    };
+    assert_eq!(instance.location().directory(), directory);
+    assert_eq!(instance.name(), "Renamed");
+    let mut patched = before;
+    patched.apply_entry(std::sync::Arc::unwrap_or_clone(instance), stamp);
+    assert!(!patched.directory_snapshot().same_scan(&previous_scan));
+    let names: Vec<_> = patched.instances.iter().map(Instance::name).collect();
+    assert_eq!(names, ["Other", "Renamed"]);
+    let refreshed = discover_changed_root(
+        &data,
+        &InstanceRoot::Workspace,
+        patched.directory_snapshot(),
+    )
+    .unwrap();
+    let names: Vec<_> = refreshed.instances.iter().map(Instance::name).collect();
+    assert_eq!(names, ["External edit", "Renamed"]);
+}

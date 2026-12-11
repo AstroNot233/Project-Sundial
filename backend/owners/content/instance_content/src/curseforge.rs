@@ -8,7 +8,6 @@ use axlauncher_content_index::{
     Channel, ContentIndex, Freshen, IndexError, IndexSession, InstalledMatch, Lookup,
     ProjectRecord, Sha1, Target, UpdateKey, UpdateRecord, VersionRecord,
 };
-use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use tokio_util::sync::CancellationToken;
 
 use axlauncher_spi::curseforge::{CatalogError, File, FileHash, FileReleaseType, Mod};
@@ -437,9 +436,10 @@ pub(crate) fn version(file: &File) -> Result<VersionRecord, CatalogError> {
         .file_date
         .as_deref()
         .ok_or(CatalogError::InvalidResponse)?;
-    let published_at = OffsetDateTime::parse(date, &Rfc3339)
+    let published_at = date
+        .parse::<jiff::Timestamp>()
         .map_err(|_| CatalogError::InvalidResponse)?
-        .unix_timestamp_nanos();
+        .as_nanosecond();
     Ok(VersionRecord {
         reference: VersionRef::new(PLATFORM, file.id),
         project: ProjectRef::new(PLATFORM, file.mod_id),

@@ -115,13 +115,17 @@ impl ContentTasks {
     pub(super) fn list(&self, instance: &ContentInstance) -> Result<ContentList, ContentError> {
         let revision = self.revision();
         let cache = instance.read_cache()?;
-        let entries = cached_entries(instance, &cache)?;
-        let needs_refresh = match round::inventory_changed(instance, &cache) {
-            Ok(changed) => changed,
+        let current = match round::changed_inventory(instance, &cache) {
+            Ok(current) => current,
             Err(error) => {
                 tracing::debug!(%error, "could not compare the current content inventory with its cache");
-                false
+                None
             }
+        };
+        let needs_refresh = current.is_some();
+        let entries = match current {
+            Some(entries) if cache.entries().next().is_some() => entries,
+            _ => cached_entries(instance, &cache)?,
         };
         Ok(ContentList {
             entries,

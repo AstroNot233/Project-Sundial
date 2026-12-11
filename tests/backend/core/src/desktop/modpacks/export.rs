@@ -13,7 +13,8 @@ use zip::ZipArchive;
 
 use super::*;
 use crate::desktop::events::DesktopLifecycle;
-use crate::desktop::instance_model::{Instance, InstanceRoot, discover_root};
+use crate::desktop::instance_discovery::discover_root;
+use crate::desktop::instance_model::{Instance, InstanceRoot};
 
 struct Fixture {
     client: ModpackClient,

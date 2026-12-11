@@ -30,6 +30,17 @@ struct InstanceFolder {
 }
 
 impl RootView {
+    pub(super) fn instance_folder_is_busy(&self, directory: &Path) -> bool {
+        self.instance_operations
+            .is(directory, InstanceOperation::Delete)
+            || self
+                .instance_operations
+                .is(directory, InstanceOperation::Rename)
+            || self
+                .instance_operations
+                .is(directory, InstanceOperation::Isolation)
+    }
+
     pub(super) fn instance_isolation_button(
         &self,
         entry: &Instance,

@@ -112,6 +112,12 @@ impl Delivery {
     pub async fn wait(self) -> Result<DispatchReport, DeliveryInterrupted> {
         self.0.await.map_err(|_| DeliveryInterrupted)
     }
+
+    /// A receipt for an event that was never dispatched.
+    pub fn interrupted() -> Self {
+        let (_, receiver) = oneshot::channel();
+        Self(receiver)
+    }
 }
 
 /// Admission failure before the caller starts its mutation.

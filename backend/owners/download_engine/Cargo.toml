@@ -1,0 +1,30 @@
+# SPDX-FileCopyrightText: 2026 Axolotl Team
+# SPDX-License-Identifier: GPL-3.0-only
+
+[package]
+name = "axlauncher_download_engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Bounded concurrent downloads with digest verification and atomic writes."
+repository.workspace = true
+license.workspace = true
+
+[dependencies]
+axlauncher_download_spi = { workspace = true }
+axlauncher_network = { workspace = true }
+axlauncher_network_spi = { workspace = true }
+axlauncher_storage = { workspace = true }
+bytes = { workspace = true }
+fastrand = { workspace = true }
+futures = { workspace = true }
+tokio = { workspace = true, features = ["macros"] }
+url = { workspace = true }
+
+[dev-dependencies]
+axlauncher_worker = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true

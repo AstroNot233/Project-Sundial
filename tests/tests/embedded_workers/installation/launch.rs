@@ -3,7 +3,7 @@
 
 use super::*;
 use axlauncher_core::desktop::{
-    instance_model::{InstanceRoot, discover_root},
+    instance_discovery::{discover_root}, instance_model::{InstanceRoot},
     launching::{LaunchAttempt, LaunchFailure, LaunchJob, Player},
 };
 

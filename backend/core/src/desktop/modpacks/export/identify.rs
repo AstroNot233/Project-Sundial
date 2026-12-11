@@ -16,13 +16,13 @@ use axlauncher_download_spi::PackOrigins;
 use axlauncher_modpack::export::{CurseForgeIds, ExportError};
 use axlauncher_scheduler_backend::Cancellation;
 use axlauncher_spi::curseforge::{self as forge, FileHash};
-use axlauncher_spi::modrinth::{HashAlgorithm, Version, VersionFile, VersionId};
+use axlauncher_spi::modrinth::{Batch, HashAlgorithm, HashBatch, Version, VersionFile, VersionId};
 use axlauncher_storage::DataDir;
-use axlauncher_worker::modrinth::DesktopModrinth;
 use url::Url;
 
 use super::ModpackExportError;
 use super::scan::Candidate;
+use crate::desktop::content_catalog::modrinth_service::DesktopModrinth;
 use crate::desktop::curseforge::DesktopCurseForge;
 
 /// The providers one export asks about.
@@ -144,7 +144,7 @@ pub(super) fn resolve(
         return (identities, warnings);
     }
     let (modern, forgeable) = pending_files(&identities, files, needs);
-    match remote(data.clone(), needs, urls, modern, forgeable, stop) {
+    match remote(needs, urls, modern, forgeable, stop) {
         Ok(lookups) => {
             apply(&mut identities, &lookups, files);
             warnings.extend(lookups.failures);
@@ -256,7 +256,6 @@ struct Lookups {
 }
 
 fn remote(
-    data: DataDir,
     needs: Needs,
     urls: BTreeMap<VersionRef, Vec<(usize, String)>>,
     modern: Vec<(usize, String)>,
@@ -264,21 +263,20 @@ fn remote(
     stop: &Cancellation,
 ) -> Result<Lookups, String> {
     let stop = stop.clone();
-    crate::desktop::on_worker(async move {
+    crate::desktop::on_current_runtime(async move {
         let mut lookups = Lookups::default();
-        let work = lookups_for(data, needs, urls, modern, forgeable, &mut lookups);
+        let work = lookups_for(needs, urls, modern, forgeable, &mut lookups);
         tokio::select! {
             biased;
             () = stop.cancelled() => {}
             () = work => {}
         }
-        Ok::<Lookups, String>(lookups)
+        lookups
     })
-    .map_err(|error| error.to_string())?
+    .map_err(|error| error.to_string())
 }
 
 async fn lookups_for(
-    data: DataDir,
     needs: Needs,
     urls: BTreeMap<VersionRef, Vec<(usize, String)>>,
     modern: Vec<(usize, String)>,
@@ -297,19 +295,12 @@ async fn lookups_for(
     if !needs.modrinth || (urls.is_empty() && modern.is_empty()) {
         return;
     }
-    let Ok(catalog) = DesktopModrinth::new(data) else {
-        lookups
-            .failures
-            .extend(["The Modrinth catalog is unavailable.".to_owned()]);
-        return;
-    };
-    let _lease = catalog.hold();
-    if let Err(error) = known_urls(&catalog, &urls, lookups).await {
+    if let Err(error) = known_urls(&DesktopModrinth, &urls, lookups).await {
         lookups
             .failures
             .extend([format!("Modrinth version lookups failed: {error}")]);
     }
-    if let Err(error) = hash_urls(&catalog, &modern, lookups).await {
+    if let Err(error) = hash_urls(&DesktopModrinth, &modern, lookups).await {
         lookups
             .failures
             .extend([format!("Modrinth file lookups failed: {error}")]);
@@ -328,12 +319,26 @@ async fn known_urls(
     if ids.is_empty() {
         return Ok(());
     }
-    let versions = catalog
-        .get_versions_batched(&ids)
-        .await
-        .map_err(|error| error.to_string())?;
+    for chunk in ids.chunks(Batch::<VersionId>::LIMIT) {
+        let Ok(batch) = Batch::new(chunk.to_vec()) else {
+            continue;
+        };
+        let versions = catalog
+            .get_versions(batch)
+            .await
+            .map_err(|error| error.to_string())?;
+        record_versions(lookups, &versions, urls);
+    }
+    Ok(())
+}
+
+fn record_versions(
+    lookups: &mut Lookups,
+    versions: &[Version],
+    urls: &BTreeMap<VersionRef, Vec<(usize, String)>>,
+) {
     let wanted: Vec<&String> = urls.values().flatten().map(|(_, sha1)| sha1).collect();
-    for version in &versions {
+    for version in versions {
         for sha1 in wanted
             .iter()
             .filter(|sha1| version_file(version, sha1).is_some())
@@ -341,7 +346,6 @@ async fn known_urls(
             record(lookups, version, sha1);
         }
     }
-    Ok(())
 }
 
 async fn hash_urls(
@@ -353,12 +357,21 @@ async fn hash_urls(
     if hashes.is_empty() {
         return Ok(());
     }
-    let versions = catalog
-        .versions_by_hash_batched(HashAlgorithm::Sha1, &hashes)
-        .await
-        .map_err(|error| error.to_string())?;
-    for (sha1, version) in versions {
-        record(lookups, &version, &sha1);
+    for chunk in hashes.chunks(Batch::<String>::LIMIT) {
+        let Ok(batch) = Batch::new(chunk.to_vec()) else {
+            continue;
+        };
+        let query = HashBatch {
+            algorithm: HashAlgorithm::Sha1,
+            hashes: batch,
+        };
+        let versions = catalog
+            .versions_by_hash(query)
+            .await
+            .map_err(|error| error.to_string())?;
+        for (sha1, version) in versions {
+            record(lookups, &version, &sha1);
+        }
     }
     Ok(())
 }

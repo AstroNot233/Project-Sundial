@@ -9,7 +9,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use axlauncher_network_spi::FetchError;
@@ -24,6 +24,100 @@ const STREAM_WINDOW: u32 = 4 * 1024 * 1024;
 /// A silent connection fails within seconds instead of holding its streams.
 const KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(10);
 const KEEP_ALIVE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The shared client configuration for one network provider.
+#[derive(Clone)]
+pub(super) struct ClientFactory {
+    pub(super) resolver: Arc<super::dns::DohResolver>,
+    pub(super) user_agent: String,
+    pub(super) allow: Option<fn(&Url) -> bool>,
+}
+
+impl ClientFactory {
+    pub(super) fn builder(&self) -> ClientBuilder {
+        Client::builder()
+            .dns_resolver(self.resolver.clone())
+            .user_agent(&self.user_agent)
+            .redirect(super::redirect_policy(self.allow))
+            .pool_idle_timeout(Duration::from_secs(15 * 60))
+            .connect_timeout(Duration::from_secs(15))
+    }
+}
+
+pub(super) fn build_client(builder: ClientBuilder) -> Result<Client, FetchError> {
+    builder
+        .build()
+        .map_err(|error| FetchError::Fatal(error.to_string()))
+}
+
+/// Clients for each file transfer protocol.
+#[derive(Debug)]
+pub(super) struct FileTransports {
+    pub(super) auto: FilePool,
+    pub(super) http1: Client,
+    pub(super) http2: FilePool,
+}
+
+impl FileTransports {
+    fn build(factory: &ClientFactory) -> Result<Self, FetchError> {
+        Ok(Self {
+            auto: FilePool::build(|| factory.builder())?,
+            http1: build_client(factory.builder().http1_only())?,
+            http2: FilePool::build(|| factory.builder().http2_prior_knowledge())?,
+        })
+    }
+}
+
+/// File transfer clients built on the first transfer.
+///
+/// The sharded pools hold most of a provider's clients, so a provider used
+/// only for metadata never builds them.
+pub(super) struct FileClients {
+    factory: Option<ClientFactory>,
+    transports: OnceLock<Result<FileTransports, String>>,
+}
+
+impl FileClients {
+    pub(super) fn ready(transports: FileTransports) -> Self {
+        Self {
+            factory: None,
+            transports: OnceLock::from(Ok(transports)),
+        }
+    }
+
+    pub(super) fn lazy(factory: ClientFactory) -> Self {
+        Self {
+            factory: Some(factory),
+            transports: OnceLock::new(),
+        }
+    }
+
+    pub(super) fn get(&self) -> Result<&FileTransports, FetchError> {
+        self.transports
+            .get_or_init(|| {
+                let factory = self
+                    .factory
+                    .as_ref()
+                    .ok_or("file transfer clients are unavailable")?;
+                FileTransports::build(factory).map_err(|error| error.to_string())
+            })
+            .as_ref()
+            .map_err(|error| FetchError::Fatal(error.clone()))
+    }
+
+    pub(super) fn is_built(&self) -> bool {
+        self.transports.get().is_some()
+    }
+}
+
+impl std::fmt::Debug for FileClients {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("FileClients")
+            .field("built", &self.is_built())
+            .finish_non_exhaustive()
+    }
+}
 
 /// Clients for file transfers whose protocol may multiplex requests.
 #[derive(Debug, Clone)]
