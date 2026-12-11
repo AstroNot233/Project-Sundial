@@ -5,7 +5,7 @@
 //! category tags and catalog statistics, with the install list action.
 
 use axlauncher_content_render::ContentImages;
-use axlauncher_core::desktop::content_catalog::ProjectSummary;
+use axlauncher_core::desktop::content_catalog::{ProjectSummary, Provider};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     App, Context, DesignIcon, ElementId, IntoElement, ListRowKind, TagKind, Window, h_flex,
@@ -31,19 +31,24 @@ impl Discover {
         cx: &mut Context<'_, Self>,
     ) -> impl IntoElement + use<> {
         let kind = ListRowKind::Resource;
-        let title = list_title(kind, primary_name(project, cx).to_owned(), false, cx).child(tag(
-            ("catalog-project-source", index),
-            TagKind::Source,
-            provider_label(self.provider),
-            cx,
-        ));
+        let source_tags = std::iter::once(project.source)
+            .chain(project.counterpart.as_ref().map(|(source, _)| *source))
+            .map(|source| Self::source_tag(source, cx));
+        let title =
+            list_title(kind, primary_name(project, cx).to_owned(), false, cx).children(source_tags);
         let action = self
             .project_modpack_button(project, cx)
             .map(IntoElement::into_any_element)
             .or_else(|| self.cart_button(project, cx))
             .unwrap_or_else(|| {
-                self.project_button("catalog-search-project", &project.id, &project.id, cx)
-                    .into_any_element()
+                self.project_button(
+                    "catalog-search-project",
+                    project.source,
+                    &project.id,
+                    &project.id,
+                    cx,
+                )
+                .into_any_element()
             });
         let heading = h_flex()
             .w_full()
@@ -53,15 +58,18 @@ impl Discover {
             .child(title)
             .child(action);
         let key = project.id.clone();
+        let source = project.source;
         list_row(
-            ElementId::from((ElementId::from("catalog-project-row"), project.id.clone())),
+            ElementId::Name(format!("catalog-project-row:{}:{key}", provider_label(source)).into()),
             kind,
             index,
             false,
             cx,
         )
         .cursor_pointer()
-        .on_click(cx.listener(move |view, _, window, cx| view.project(key.clone(), window, cx)))
+        .on_click(
+            cx.listener(move |view, _, window, cx| view.project(source, key.clone(), window, cx)),
+        )
         .child(project_icon(
             project.icon_url.as_deref(),
             images,
@@ -74,6 +82,16 @@ impl Discover {
                     primary.child(list_description(project.summary.clone(), cx))
                 })
                 .child(Self::facts_line(index, project, cx)),
+        )
+    }
+
+    pub(super) fn source_tag(provider: Provider, cx: &App) -> impl IntoElement + use<> {
+        let label = provider_label(provider);
+        tag(
+            (ElementId::from("catalog-project-source"), label),
+            TagKind::Source,
+            label,
+            cx,
         )
     }
 

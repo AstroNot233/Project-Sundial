@@ -27,6 +27,7 @@ pub(crate) struct CatalogProject {
     pub(crate) project_id: String,
     pub(crate) name: String,
     pub(crate) preferred: Option<VersionSummary>,
+    pub(crate) alternatives: Option<(Provider, String)>,
 }
 
 /// Version selection and paged lookup for catalog install and download dialogs.
@@ -76,6 +77,10 @@ impl CatalogVersions {
         self.entries
             .iter()
             .find(|version| self.selected.as_ref() == Some(&version.id))
+    }
+
+    pub(super) fn for_project(&self, project: &CatalogProject) -> Self {
+        Self::new(project, self.paths.clone(), self.events.clone())
     }
 
     fn finish(&mut self, result: Result<Lookup, String>, cx: &mut Context<'_, Self>) {
@@ -201,8 +206,8 @@ impl CatalogVersions {
         let reply = lookup(
             &self.events,
             self.paths.clone(),
-            self.provider,
             Query::Versions {
+                provider: self.provider,
                 project_id: self.project_id.clone(),
                 cursor: self.next.clone(),
             },

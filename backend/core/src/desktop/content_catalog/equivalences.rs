@@ -6,9 +6,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use axlauncher_content_index::{ContentIndex, IndexError};
 use axlauncher_storage::DataDir;
 
-use super::ProjectRef;
+use axlauncher_domain::content::ProjectRef;
 
-pub(super) fn project_pairs(data: &DataDir) -> Result<Vec<(ProjectRef, ProjectRef)>, IndexError> {
+pub(in crate::desktop) fn project_pairs(
+    data: &DataDir,
+) -> Result<Vec<(ProjectRef, ProjectRef)>, IndexError> {
     let mut pairs = ContentIndex::new(data).session()?.learned_equivalences()?;
     match axlauncher_content_names::embedded() {
         Ok(names) => pairs.extend(
@@ -21,7 +23,9 @@ pub(super) fn project_pairs(data: &DataDir) -> Result<Vec<(ProjectRef, ProjectRe
     Ok(unambiguous_pairs(pairs))
 }
 
-fn unambiguous_pairs(pairs: Vec<(ProjectRef, ProjectRef)>) -> Vec<(ProjectRef, ProjectRef)> {
+pub(in crate::desktop) fn unambiguous_pairs(
+    pairs: Vec<(ProjectRef, ProjectRef)>,
+) -> Vec<(ProjectRef, ProjectRef)> {
     let pairs: BTreeSet<_> = pairs.into_iter().collect();
     let mut uses = BTreeMap::new();
     for (left, right) in &pairs {
@@ -36,5 +40,5 @@ fn unambiguous_pairs(pairs: Vec<(ProjectRef, ProjectRef)>) -> Vec<(ProjectRef, P
 }
 
 #[cfg(test)]
-#[path = "../../../../../../tests/backend/core/src/desktop/events/content/equivalences.rs"]
+#[path = "../../../../../tests/backend/core/src/desktop/content_catalog/equivalences.rs"]
 mod tests;

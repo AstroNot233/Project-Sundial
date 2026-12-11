@@ -76,12 +76,11 @@ async fn latest(data: &DataRoot, installed: PackLink) -> Result<Option<PackUpdat
     let mut releases = Releases::default();
     loop {
         let query = Query::Versions {
+            provider,
             project_id: project_id.clone(),
             cursor,
         };
-        let Lookup::Versions(page) =
-            content_catalog::read_provider(Some(data), provider, query).await?
-        else {
+        let Lookup::Versions(page) = content_catalog::read(Some(data), query).await? else {
             return Err("The catalog returned an unexpected response.".into());
         };
         releases.scan(page.items, provider, &installed)?;

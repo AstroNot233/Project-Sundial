@@ -9,9 +9,13 @@ use axlauncher_ui::{
 };
 
 use axlauncher_content_render::ContentImages;
-use axlauncher_core::desktop::content_catalog::{Page, ProjectSummary};
+use axlauncher_core::desktop::content_catalog::{
+    LocalSuggestion, Page, ProjectSummary, Provider, SourceStatus,
+};
 
-use super::{Discover, Output, PageCursor, ProjectOutput, ProjectTab, tr};
+use crate::i18n::interpolate;
+
+use super::{Discover, Output, PageCursor, ProjectOutput, ProjectTab, provider_label, tr};
 
 #[path = "view/bbsmc_download.rs"]
 mod bbsmc_download;
@@ -19,6 +23,8 @@ mod bbsmc_download;
 mod modpacks;
 #[path = "view/project.rs"]
 mod project;
+#[path = "view/project_sources.rs"]
+mod project_sources;
 #[path = "view/results.rs"]
 mod results;
 #[path = "view/versions.rs"]
@@ -91,20 +97,23 @@ impl Discover {
         let buttons = self
             .suggestions
             .iter()
-            .map(|suggestion| self.suggestion_button(&suggestion.name, &suggestion.project_id, cx));
+            .map(|suggestion| Self::suggestion_button(suggestion, cx));
         Some(v_flex().gap_1().children(buttons).into_any_element())
     }
 
-    fn suggestion_button(&self, name: &str, id: &str, cx: &Context<'_, Self>) -> Button {
-        let key = id.to_owned();
-        Button::new(ElementId::Name(format!("discover-suggest-{id}").into()))
-            .ghost()
-            .small()
-            .label(name.to_owned())
-            .on_click(cx.listener(move |view, _, window, cx| {
-                view.suggestions.clear();
-                view.project(key.clone(), window, cx);
-            }))
+    fn suggestion_button(suggestion: &LocalSuggestion, cx: &Context<'_, Self>) -> Button {
+        let key = suggestion.project_id.clone();
+        let provider = suggestion.provider;
+        Button::new(ElementId::Name(
+            format!("discover-suggest-{}-{key}", provider_label(provider)).into(),
+        ))
+        .ghost()
+        .small()
+        .label(suggestion.name.clone())
+        .on_click(cx.listener(move |view, _, window, cx| {
+            view.suggestions.clear();
+            view.project(provider, key.clone(), window, cx);
+        }))
     }
 
     fn render_output(
@@ -116,20 +125,20 @@ impl Discover {
         match result {
             Output::Search {
                 page,
-                remote_incomplete,
+                sources,
                 images,
                 paged,
                 ..
-            } => self.render_search_output(page, *remote_incomplete, images, *paged, window, cx),
+            } => self.render_search_output(page, sources, images, *paged, window, cx),
             Output::Project(project) => div()
                 .px_6()
                 .py_4()
                 .child(self.render_project(project, cx))
                 .into_any_element(),
-            Output::Matches(matches) => div()
+            Output::Matches { provider, versions } => div()
                 .px_6()
                 .py_4()
-                .child(self.render_versions(matches, true, cx))
+                .child(self.render_versions(versions, Some(*provider), cx))
                 .into_any_element(),
         }
     }
@@ -137,23 +146,30 @@ impl Discover {
     fn render_search_output(
         &self,
         page: &Page<ProjectSummary>,
-        remote_incomplete: bool,
+        sources: &[(Provider, SourceStatus)],
         images: &ContentImages,
         paged: bool,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
-        let incomplete = remote_incomplete.then(|| muted(tr(cx, "discover.search-incomplete"), cx));
-        let empty = page
-            .items
-            .is_empty()
-            .then(|| muted(tr(cx, "discover.no-projects"), cx));
+        let notices: Vec<_> = sources
+            .iter()
+            .filter_map(|(provider, status)| Self::source_notice(*provider, status, cx))
+            .collect();
+        let empty = (page.items.is_empty()
+            && (sources.is_empty()
+                || sources
+                    .iter()
+                    .any(|(_, status)| *status == SourceStatus::Ok)))
+        .then(|| muted(tr(cx, "discover.no-projects"), cx));
         let notes = v_flex()
             .px_6()
-            .when(remote_incomplete || page.items.is_empty(), |notes| {
+            .gap_2()
+            .when(!notices.is_empty() || page.items.is_empty(), |notes| {
                 notes.py_3()
             })
-            .children(incomplete)
+            .children((!notices.is_empty()).then(|| self.retry_search(cx)))
+            .children(notices)
             .children(empty);
         let mut rows = Vec::with_capacity(page.items.len());
         for (index, project) in page.items.iter().enumerate() {
@@ -168,6 +184,35 @@ impl Discover {
             .child(notes)
             .children(rows)
             .children(pagination)
+            .into_any_element()
+    }
+
+    fn source_notice(provider: Provider, status: &SourceStatus, cx: &App) -> Option<Label> {
+        let source = provider_label(provider);
+        let (key, reason) = match status {
+            SourceStatus::Ok => return None,
+            SourceStatus::Failed(reason) => ("discover.source-failed", reason.as_str()),
+            SourceStatus::Skipped(_) => ("discover.source-skipped-key", ""),
+        };
+        Some(
+            muted(
+                interpolate(tr(cx, key), &[("source", source), ("reason", reason)]),
+                cx,
+            )
+            .id((ElementId::from("discover-source-notice"), source)),
+        )
+    }
+
+    fn retry_search(&self, cx: &Context<'_, Self>) -> AnyElement {
+        h_flex()
+            .child(
+                Button::new("catalog-retry-search")
+                    .small()
+                    .outline()
+                    .label(tr(cx, "discover.retry"))
+                    .disabled(self.request.is_some())
+                    .on_click(cx.listener(|view, _, window, cx| view.page(None, window, cx))),
+            )
             .into_any_element()
     }
 
@@ -197,6 +242,7 @@ impl Discover {
         v_flex()
             .gap_3()
             .child(project_heading(&project.project, cx))
+            .child(self.render_project_sources(project, cx))
             .children(
                 self.project_modpack_action(&project.project, cx)
                     .or_else(|| self.cart_button(&project.project, cx)),
@@ -214,7 +260,7 @@ impl Discover {
         match &project.versions {
             Ok(page) => v_flex()
                 .gap_2()
-                .child(self.render_versions(&page.items, false, cx))
+                .child(self.render_versions(&page.items, None, cx))
                 .children(self.render_pagination(project.paged, page.next.clone(), cx))
                 .into_any_element(),
             Err(error) => v_flex()
@@ -236,18 +282,23 @@ impl Discover {
     fn project_button(
         &self,
         namespace: &'static str,
+        provider: Provider,
         id: &str,
         project_id: &str,
         cx: &Context<'_, Self>,
     ) -> Button {
         let key = project_id.to_owned();
-        Button::new(ElementId::Name(format!("{namespace}:{id}").into()))
-            .outline()
-            .small()
-            .flex_shrink_0()
-            .label(tr(cx, "discover.view-project"))
-            .disabled(self.request.is_some())
-            .on_click(cx.listener(move |view, _, window, cx| view.project(key.clone(), window, cx)))
+        Button::new(ElementId::Name(
+            format!("{namespace}:{}:{id}", provider_label(provider)).into(),
+        ))
+        .outline()
+        .small()
+        .flex_shrink_0()
+        .label(tr(cx, "discover.view-project"))
+        .disabled(self.request.is_some())
+        .on_click(
+            cx.listener(move |view, _, window, cx| view.project(provider, key.clone(), window, cx)),
+        )
     }
 
     fn render_pagination(

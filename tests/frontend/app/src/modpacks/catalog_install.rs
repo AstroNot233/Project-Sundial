@@ -109,6 +109,7 @@ impl Fixture {
 
     fn show(&self, window: &mut Window, cx: &mut App) -> Entity<CatalogForm> {
         let project = CatalogProject {
+            alternatives: None,
             provider: Provider::Modrinth,
             project_id: "fixture".into(),
             name: "Test Pack".into(),

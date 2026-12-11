@@ -192,10 +192,22 @@ fn install_section(plan: &ContentPlan, cx: &App) -> Option<AnyElement> {
                 .iter()
                 .filter(|note| &note.project == project)
                 .map(|note| match note.kind {
-                    PlanNoteKind::PreRelease => tr(cx, "content-cart.prerelease"),
-                    PlanNoteKind::PinnedFallback => tr(cx, "content-cart.pinned-fallback"),
+                    PlanNoteKind::PreRelease => tr(cx, "content-cart.prerelease").to_owned(),
+                    PlanNoteKind::PinnedFallback => {
+                        tr(cx, "content-cart.pinned-fallback").to_owned()
+                    }
+                    PlanNoteKind::SourceFallback => {
+                        let source = project
+                            .platform()
+                            .map(|platform| crate::project_content::provider_label(platform.into()))
+                            .unwrap_or_default();
+                        crate::i18n::interpolate(
+                            tr(cx, "content-cart.source-fallback"),
+                            &[("source", source)],
+                        )
+                    }
                 });
-            let detail = std::iter::once(version)
+            let detail = std::iter::once(version.to_owned())
                 .chain(detail)
                 .collect::<Vec<_>>()
                 .join(tr(cx, "discover.list-separator"));

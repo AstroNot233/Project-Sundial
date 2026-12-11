@@ -28,6 +28,10 @@ fn pressing_enter_on_an_empty_project_input_shows_validation() {
     });
     let mut window = VisualTestContext::from_window(handle, &app);
     window.update(|window, cx| {
+        debug.update(cx, |view, cx| {
+            view.set_scope(SearchScope::Only(Provider::Modrinth), window, cx);
+            view.select_mode(&1, window, cx);
+        });
         let input = debug.read(cx).input.read(cx);
         input.focus_handle(cx).focus(window, cx);
         window.draw(cx).clear(cx);
@@ -42,88 +46,87 @@ fn pressing_enter_on_an_empty_project_input_shows_validation() {
 }
 
 #[test]
-fn match_input_is_validated_for_the_selected_provider() {
+fn match_input_is_validated_and_all_sources_detect_the_identifier() {
     let sha1 = "1291977c6adf83781e8580c6bb7315e0322d7064";
     let fingerprint = "4294967295";
-    assert!(
-        matches!(query_for(Provider::Modrinth, Mode::Match, sha1, None, None), Ok(Query::Match { value }) if value == sha1)
+    let query = |scope, input| {
+        query_for(
+            scope,
+            Mode::Match,
+            input,
+            ProjectKind::Modpack,
+            SearchOrder::Automatic,
+        )
+    };
+    for scope in [SearchScope::All, SearchScope::Only(Provider::Modrinth)] {
+        assert!(
+            matches!(query(scope, sha1), Ok(Query::Match { provider: Provider::Modrinth, value }) if value == sha1)
+        );
+    }
+    for scope in [SearchScope::All, SearchScope::Only(Provider::CurseForge)] {
+        assert!(
+            matches!(query(scope, fingerprint), Ok(Query::Match { provider: Provider::CurseForge, value }) if value == fingerprint)
+        );
+    }
+    assert_eq!(
+        query(SearchScope::All, "4294967296").err(),
+        Some("discover.invalid-match")
     );
-    assert!(
-        matches!(query_for(Provider::CurseForge, Mode::Match, fingerprint, None, None), Ok(Query::Match { value }) if value == fingerprint)
-    );
-    assert!(query_for(Provider::Modrinth, Mode::Match, fingerprint, None, None).is_err());
-    assert!(query_for(Provider::CurseForge, Mode::Match, sha1, None, None).is_err());
+    assert!(query(SearchScope::Only(Provider::Modrinth), fingerprint).is_err());
+    assert!(query(SearchScope::Only(Provider::CurseForge), sha1).is_err());
 }
 
 #[test]
-fn search_starts_on_the_first_page_with_the_selected_type_and_sort() {
-    let selected_kind = Some(ProjectKind::ResourcePack);
-    for provider in [Provider::Modrinth, Provider::CurseForge] {
-        for selected in sort_options(provider).filter_map(|(sort, _)| sort) {
+fn search_starts_on_page_one_with_the_selected_kind_and_order() {
+    for scope in [SearchScope::All, SearchScope::Only(Provider::CurseForge)] {
+        for (order, _) in sort_options() {
             assert!(matches!(
-                query_for(provider, Mode::Search, "sodium", selected_kind, Some(selected)),
-                Ok(Query::Search { term, kind, sort: Some(sort), cursor: None, .. })
-                    if term == "sodium" && sort == selected && kind == selected_kind
+                query_for(scope, Mode::Search, "  sodium  ", ProjectKind::ResourcePack, order),
+                Ok(Query::Search { scope: selected, term, kind: ProjectKind::ResourcePack, order: selected_order, cursor: None, .. })
+                    if term == "sodium" && selected == scope && selected_order == order
             ));
         }
     }
-    assert!(matches!(
-        query_for(Provider::CurseForge, Mode::Project, "fresh-animations", selected_kind, None),
-        Ok(Query::Project { key, kind }) if key == "fresh-animations" && kind == selected_kind
-    ));
 }
 
 #[test]
-fn bbsmc_supports_modpack_browsing_without_file_matching() {
+fn project_lookup_requires_a_source() {
+    let query = |scope| {
+        query_for(
+            scope,
+            Mode::Project,
+            "fresh-animations",
+            ProjectKind::ResourcePack,
+            SearchOrder::Automatic,
+        )
+    };
     assert_eq!(
-        ProjectKind::for_provider(Provider::BbsMc).collect::<Vec<_>>(),
+        query(SearchScope::All).err(),
+        Some("discover.project-source-required")
+    );
+    assert!(
+        matches!(query(SearchScope::Only(Provider::CurseForge)), Ok(Query::Project {
+        provider: Provider::CurseForge, key, kind: Some(ProjectKind::ResourcePack),
+    }) if key == "fresh-animations")
+    );
+}
+
+#[test]
+fn bbsmc_supports_modpacks_without_file_matching() {
+    let scope = SearchScope::Only(Provider::BbsMc);
+    assert_eq!(
+        ProjectKind::for_scope(scope).collect::<Vec<_>>(),
         [ProjectKind::Modpack]
     );
-    assert!(query_for(Provider::BbsMc, Mode::Match, "123", None, None).is_err());
-}
-
-#[test]
-fn automatic_sort_uses_downloads_for_browsing_and_provider_relevance_for_keywords() {
-    for (provider, keyword_sort) in [
-        (Provider::Modrinth, SearchSort::Relevance),
-        (Provider::CurseForge, SearchSort::Featured),
-        (Provider::BbsMc, SearchSort::Relevance),
-    ] {
-        for (input, expected_term, expected_sort) in [
-            ("", "", SearchSort::Downloads),
-            ("  \t", "", SearchSort::Downloads),
-            ("  Create  ", "Create", keyword_sort),
-            ("机械动力", "机械动力", keyword_sort),
-        ] {
-            assert!(matches!(
-                query_for(provider, Mode::Search, input, None, None),
-                Ok(Query::Search { term, sort: Some(sort), .. })
-                    if term == expected_term && sort == expected_sort
-            ));
-        }
-    }
-}
-
-#[test]
-fn provider_sort_labels_match_their_catalog_orderings() {
-    let modes = |provider| sort_options(provider).collect::<Vec<_>>();
-    let automatic = (None, "discover.sort.automatic");
-    let downloads = (Some(SearchSort::Downloads), "discover.sort.downloads");
-    assert_eq!(
-        modes(Provider::Modrinth),
-        [
-            automatic,
-            downloads,
-            (Some(SearchSort::Relevance), "discover.sort.relevance")
-        ]
-    );
-    assert_eq!(
-        modes(Provider::CurseForge),
-        [
-            automatic,
-            downloads,
-            (Some(SearchSort::Featured), "discover.sort.featured")
-        ]
+    assert!(
+        query_for(
+            scope,
+            Mode::Match,
+            "123",
+            ProjectKind::Modpack,
+            SearchOrder::Automatic
+        )
+        .is_err()
     );
 }
 
@@ -140,19 +143,26 @@ fn content_type_picker_resets_a_curseforge_only_selection_on_modrinth() {
     });
     let mut window = VisualTestContext::from_window(handle, &app);
     window.update(|window, cx| {
-        assert_eq!(discover.read(cx).sort, None);
-        discover.update(cx, |view, cx| view.select_mode(&0, window, cx));
-        discover.update(cx, |view, cx| view.select_provider(&1, window, cx));
+        let view = discover.read(cx);
+        assert!(view.mode == Mode::Search);
+        assert_eq!(view.scope, SearchScope::All);
+        assert_eq!(view.kind(cx), ProjectKind::Modpack);
+        assert_eq!(view.order, SearchOrder::Automatic);
+        discover.update(cx, |view, cx| {
+            view.set_scope(SearchScope::Only(Provider::CurseForge), window, cx)
+        });
         let picker = discover.read(cx).kind_picker.clone();
         picker.update(cx, |picker, cx| {
-            picker.set_selected_value(&Some(ProjectKind::World), window, cx);
+            picker.set_selected_value(&ProjectKind::World, window, cx);
         });
-        assert_eq!(discover.read(cx).kind(cx), Some(ProjectKind::World));
-        window.draw(cx).clear(cx);
-        discover.update(cx, |view, _| view.sort = Some(SearchSort::Featured));
-        discover.update(cx, |view, cx| view.select_provider(&0, window, cx));
-        assert_eq!(picker.read(cx).selected_value(), Some(&None));
-        assert_eq!(discover.read(cx).sort, None);
+        assert_eq!(discover.read(cx).kind(cx), ProjectKind::World);
+        discover.update(cx, |view, cx| {
+            view.set_scope(SearchScope::Only(Provider::Modrinth), window, cx)
+        });
+        assert_eq!(
+            picker.read(cx).selected_value(),
+            Some(&ProjectKind::Modpack)
+        );
         window.draw(cx).clear(cx);
     });
     app.quit();

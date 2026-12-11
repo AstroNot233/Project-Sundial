@@ -104,6 +104,7 @@ impl<B> Traversal<B> {
         &mut self,
         choice: Result<PublishedVersion, Unresolved>,
         selected: bool,
+        requested: Option<&ProjectRef>,
     ) -> Vec<Need> {
         let version = match choice {
             Ok(version) => version,
@@ -124,6 +125,12 @@ impl<B> Traversal<B> {
             self.plan.add_note(PlanNote {
                 project: version.record.project.clone(),
                 kind: PlanNoteKind::PreRelease,
+            });
+        }
+        if requested.is_some_and(|project| project != &version.record.project) {
+            self.plan.add_note(PlanNote {
+                project: version.record.project.clone(),
+                kind: PlanNoteKind::SourceFallback,
             });
         }
         let next = version

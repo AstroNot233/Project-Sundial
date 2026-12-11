@@ -7,7 +7,7 @@ use axlauncher_content_render::{ContentDocument, ContentImages, ContentRenderer}
 use axlauncher_core::desktop::bootstrap::DataRoot;
 use axlauncher_core::desktop::content_catalog::{
     LocalSuggestion, Lookup, Page, PageCursor, ProjectDetails, ProjectKind, ProjectSummary,
-    Provider, Query, SearchSort, VersionSummary,
+    Provider, Query, SearchOrder, SearchScope, SourceStatus, VersionSummary,
 };
 use axlauncher_core::desktop::discovery::{LookupError, lookup, suggest};
 use axlauncher_core::desktop::events::DesktopEvents;
@@ -17,7 +17,7 @@ use axlauncher_ui::{Context, Entity, InputEvent, InputState, Window};
 use futures::channel::oneshot;
 
 use crate::i18n::tr;
-use crate::project_content;
+use crate::project_content::{self, provider_label};
 use crate::ui_scheduler::{submit_latest_window_reply, ui_scheduler};
 
 mod cart_panel;
@@ -30,14 +30,12 @@ pub(crate) use modpack::{DiscoverEvent, LinkedPack};
 mod pagination;
 mod project_icon;
 mod project_labels;
+mod scope;
 mod toolbar;
 mod view;
-pub(crate) use toolbar::provider_label;
 
 const LOOKUP: UiKey = "discover.lookup";
 const SUGGESTIONS: UiKey = "discover.suggestions";
-const PROVIDERS: [Provider; 3] = [Provider::Modrinth, Provider::CurseForge, Provider::BbsMc];
-const MODES: [Mode; 3] = [Mode::Search, Mode::Project, Mode::Match];
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
     Search,
@@ -54,10 +52,10 @@ enum ProjectTab {
 pub(super) struct Discover {
     paths: Option<DataRoot>,
     events: DesktopEvents,
-    provider: Provider,
+    scope: SearchScope,
     mode: Mode,
     kind_picker: kind_picker::KindPicker,
-    sort: Option<SearchSort>,
+    order: SearchOrder,
     tab: ProjectTab,
     input: Entity<InputState>,
     renderer: ContentRenderer,
@@ -79,19 +77,23 @@ pub(super) struct Discover {
 enum Output {
     Search {
         term: String,
-        kind: Option<ProjectKind>,
-        sort: Option<SearchSort>,
+        kind: ProjectKind,
+        order: SearchOrder,
         page: Page<ProjectSummary>,
-        remote_incomplete: bool,
+        sources: Vec<(Provider, SourceStatus)>,
         images: ContentImages,
         paged: bool,
     },
     Project(Box<ProjectOutput>),
-    Matches(Vec<VersionSummary>),
+    Matches {
+        provider: Provider,
+        versions: Vec<VersionSummary>,
+    },
 }
 
 struct ProjectOutput {
     project: ProjectSummary,
+    counterpart: Option<ProjectSummary>,
     description: Result<Option<ContentDocument>, String>,
     versions: Result<Page<VersionSummary>, String>,
     paged: bool,
@@ -106,14 +108,14 @@ impl Discover {
     ) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx));
         cx.subscribe_in(&input, window, Self::input_event).detach();
-        let provider = Provider::Modrinth;
+        let scope = SearchScope::All;
         Self {
             paths,
             events,
-            provider,
-            mode: Mode::Project,
-            kind_picker: Self::new_kind_picker(provider, window, cx),
-            sort: None,
+            scope,
+            mode: Mode::Search,
+            kind_picker: Self::new_kind_picker(scope, window, cx),
+            order: SearchOrder::Automatic,
             tab: ProjectTab::Description,
             input,
             renderer: project_content::renderer(),
@@ -147,64 +149,19 @@ impl Discover {
         }
     }
 
-    fn select_provider(&mut self, index: &usize, window: &mut Window, cx: &mut Context<'_, Self>) {
-        let Some(&provider) = PROVIDERS
-            .get(*index)
-            .filter(|&&provider| provider != self.provider && self.supports_provider(provider))
-        else {
-            return;
-        };
-        self.set_provider(provider, window, cx);
-        self.clear_results(cx);
-        if provider == Provider::BbsMc {
-            self.mode = Mode::Search;
-            self.submit(window, cx);
-        }
-    }
-
-    fn set_provider(
-        &mut self,
-        provider: Provider,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) {
-        self.provider = provider;
-        if self
-            .sort
-            .is_some_and(|sort| !sort.is_supported_by(provider))
-        {
-            self.sort = None;
-        }
+    fn set_scope(&mut self, scope: SearchScope, window: &mut Window, cx: &mut Context<'_, Self>) {
+        self.scope = scope;
         self.refresh_kind_picker(window, cx);
     }
 
-    fn select_mode(&mut self, index: &usize, _: &mut Window, cx: &mut Context<'_, Self>) {
-        if let Some(&mode) = self.modes().get(*index).filter(|&&mode| mode != self.mode) {
-            self.mode = mode;
-            self.clear_results(cx);
-        }
-    }
-
-    fn modes(&self) -> &[Mode] {
-        if self.provider == Provider::BbsMc {
-            &MODES[..2]
-        } else {
-            &MODES
-        }
-    }
-
-    fn supports_provider(&self, provider: Provider) -> bool {
-        self.instance_search().is_none() || provider.platform().is_some()
-    }
-
     fn select_sort(&mut self, index: &usize, window: &mut Window, cx: &mut Context<'_, Self>) {
-        let Some((sort, _)) = sort_options(self.provider)
+        let Some((order, _)) = sort_options()
             .nth(*index)
-            .filter(|(sort, _)| *sort != self.sort)
+            .filter(|(order, _)| *order != self.order)
         else {
             return;
         };
-        self.sort = sort;
+        self.order = order;
         self.clear_results(cx);
         self.submit(window, cx);
     }
@@ -239,7 +196,9 @@ impl Discover {
     }
 
     fn schedule_suggestions(&mut self, window: &Window, cx: &mut Context<'_, Self>) {
-        if self.mode != Mode::Search || self.request.is_some() || self.provider.platform().is_none()
+        if self.mode != Mode::Search
+            || self.request.is_some()
+            || self.scope == SearchScope::Only(Provider::BbsMc)
         {
             return;
         }
@@ -249,7 +208,7 @@ impl Discover {
         let reply = suggest(
             &self.events,
             self.paths.clone(),
-            self.provider,
+            self.scope,
             query.to_string(),
         );
         submit_latest_window_reply(
@@ -270,7 +229,7 @@ impl Discover {
             return;
         }
         let input = self.input.read(cx).value();
-        match query_for(self.provider, self.mode, &input, self.kind(cx), self.sort) {
+        match query_for(self.scope, self.mode, &input, self.kind(cx), self.order) {
             Ok(query) => self.start(query, window, cx),
             Err(key) => {
                 self.error = Some(tr(cx, key).into());
@@ -293,12 +252,12 @@ impl Discover {
         self.scheduler.cancel_pending();
         self.suggestions.clear();
         if let Query::Search { target, kind, .. } = &mut query
-            && self.instance_search().is_some()
+            && let Some(instance_kind) = self
+                .target()
+                .and_then(|(destination, _)| ProjectKind::for_resource(*destination))
         {
             *target = self.search_target().map(|(_, target)| target.clone());
-            *kind = self
-                .search_target()
-                .and_then(|(destination, _)| ProjectKind::for_resource(*destination));
+            *kind = instance_kind;
         }
         self.error = None;
         let (sender, cancellation) = oneshot::channel();
@@ -308,13 +267,7 @@ impl Discover {
                 Ok(()) | Err(oneshot::Canceled) => (),
             }
         };
-        let reply = lookup(
-            &self.events,
-            self.paths.clone(),
-            self.provider,
-            query.clone(),
-            cancelled,
-        );
+        let reply = lookup(&self.events, self.paths.clone(), query.clone(), cancelled);
         submit_latest_window_reply(
             &self.scheduler,
             LOOKUP,
@@ -347,21 +300,18 @@ impl Discover {
                 Query::Search {
                     term,
                     kind,
-                    sort,
+                    order,
                     cursor,
                     ..
                 },
-                Lookup::Search {
-                    page,
-                    remote_incomplete,
-                },
+                Lookup::Search { page, sources },
             ) => {
                 self.output = Some(Output::Search {
                     term,
                     kind,
-                    sort,
+                    order,
                     page,
-                    remote_incomplete,
+                    sources,
                     images: self.renderer.images(cx),
                     paged: cursor.is_some(),
                 });
@@ -370,8 +320,8 @@ impl Discover {
             (Query::Versions { cursor, .. }, Lookup::Versions(versions)) => {
                 self.show_version_page(versions, cursor.is_some())
             }
-            (Query::Match { .. }, Lookup::Matches(matches)) => {
-                self.output = Some(Output::Matches(matches))
+            (Query::Match { provider, .. }, Lookup::Matches(versions)) => {
+                self.output = Some(Output::Matches { provider, versions })
             }
             _ => self.error = Some(tr(cx, "discover.invalid-result").into()),
         }
@@ -394,20 +344,40 @@ impl Discover {
     }
 
     fn show_project(&mut self, details: ProjectDetails, cx: &mut Context<'_, Self>) {
-        self.tab = ProjectTab::Description;
+        let switching = matches!(&self.output, Some(Output::Project(previous))
+            if previous.project.counterpart.as_ref().is_some_and(|(source, id)|
+                *source == details.project.source && *id == details.project.id));
+        if !switching {
+            self.tab = ProjectTab::Description;
+        }
         let description = details
             .description
             .map(|description| project_content::document(&self.renderer, description, cx));
         self.output = Some(Output::Project(Box::new(ProjectOutput {
             project: details.project,
+            counterpart: details.counterpart,
             description,
             versions: details.versions,
             paged: false,
         })));
     }
 
-    fn project(&mut self, key: String, window: &Window, cx: &mut Context<'_, Self>) {
-        self.start(Query::Project { key, kind: None }, window, cx);
+    fn project(
+        &mut self,
+        provider: Provider,
+        key: String,
+        window: &Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.start(
+            Query::Project {
+                provider,
+                key,
+                kind: None,
+            },
+            window,
+            cx,
+        );
     }
 
     pub(crate) fn open_project(
@@ -418,13 +388,10 @@ impl Discover {
         cx: &mut Context<'_, Self>,
     ) {
         self.clear_results(cx);
-        if provider != self.provider {
-            self.set_provider(provider, window, cx);
-        }
         self.mode = Mode::Project;
         self.input
             .update(cx, |input, cx| input.set_value(key.clone(), window, cx));
-        self.project(key, window, cx);
+        self.project(provider, key, window, cx);
     }
 }
 

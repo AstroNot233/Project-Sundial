@@ -7,7 +7,9 @@ use axlauncher_event::{
 use axlauncher_scheduler_backend::{Reply, SchedulerError};
 use uuid::Uuid;
 
-use super::content_catalog::{LocalSuggestion, Lookup, Provider, Query, read_lookup, suggestions};
+use super::content_catalog::{
+    LocalSuggestion, Lookup, Query, SearchScope, read_lookup, suggestions,
+};
 use super::data::DataRoot;
 use super::events::DesktopEvents;
 
@@ -15,50 +17,39 @@ use super::events::DesktopEvents;
 pub fn lookup(
     events: &DesktopEvents,
     paths: Option<DataRoot>,
-    provider: Provider,
     query: Query,
     cancelled: impl Future<Output = ()> + Send + 'static,
 ) -> Reply<Lookup, LookupError> {
     let envelope = EventEnvelope::new(
         EventScope::Installation(Uuid::new_v4()),
         EventOrigin::User,
-        LookupRequest {
-            paths,
-            provider,
-            query,
-        },
+        LookupRequest { paths, query },
     );
     let options = CallbackOptions::new("content-catalog", 0, Duration::from_secs(30));
     events.query(envelope, options, move |request| async move {
-        tokio::task::spawn_blocking(move || {
-            read_lookup(request.paths, request.provider, request.query, cancelled)
-        })
-        .await
-        .map_err(|_| SchedulerError::Interrupted)?
-        .map_err(LookupError)
+        tokio::task::spawn_blocking(move || read_lookup(request.paths, request.query, cancelled))
+            .await
+            .map_err(|_| SchedulerError::Interrupted)?
+            .map_err(LookupError)
     })
 }
 
-/// Local name suggestions for the active provider, scheduled beside catalog lookup.
+/// Local name suggestions for the selected search scope, scheduled beside catalog lookup.
 pub fn suggest(
     events: &DesktopEvents,
     paths: Option<DataRoot>,
-    provider: Provider,
+    scope: SearchScope,
     term: String,
 ) -> Reply<Vec<LocalSuggestion>, LookupError> {
     let event = EventEnvelope::new(
         EventScope::Installation(Uuid::new_v4()),
         EventOrigin::User,
-        SuggestRequest {
-            paths,
-            provider,
-            term,
-        },
+        SuggestRequest { paths, scope, term },
     );
     let options = CallbackOptions::new("content-suggestions", 0, Duration::from_secs(5));
     events.query(event, options, |request| async move {
         tokio::task::spawn_blocking(move || {
-            suggestions(request.paths.as_ref(), &request.term, request.provider, 5)
+            suggestions(request.paths.as_ref(), &request.term, request.scope, 5)
         })
         .await
         .map_err(|_| SchedulerError::Interrupted.into())
@@ -78,14 +69,13 @@ impl From<SchedulerError> for LookupError {
 #[derive(Clone)]
 struct LookupRequest {
     paths: Option<DataRoot>,
-    provider: Provider,
     query: Query,
 }
 
 #[derive(Clone)]
 struct SuggestRequest {
     paths: Option<DataRoot>,
-    provider: Provider,
+    scope: SearchScope,
     term: String,
 }
 

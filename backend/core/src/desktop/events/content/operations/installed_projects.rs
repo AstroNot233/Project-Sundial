@@ -9,12 +9,11 @@ use axlauncher_instance_content::file_reads::LocalHash;
 use axlauncher_state::profile::{ContentBasis, ContentDestination, content_basis};
 use axlauncher_storage::DataDir;
 
-use crate::desktop::curseforge::DesktopCurseForge;
+use crate::desktop::{content_catalog::equivalences::project_pairs, curseforge::DesktopCurseForge};
 
 use super::super::{
     ContentError, ContentInstance, DesktopContent, Platform, ProjectRef,
     adapters::{ModrinthPort, identify_archives, on_remote},
-    equivalences::project_pairs,
 };
 use super::plan::{plan_error, scan_installed};
 

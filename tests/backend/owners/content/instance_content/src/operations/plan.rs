@@ -14,13 +14,18 @@ use serde_json::json;
 use super::*;
 use crate::ports::{ByHash, FingerprintMatches};
 
+#[path = "plan/root_fallback.rs"]
+mod root_fallback;
+
 const GAME: &str = "1.21.1";
 const HASH: &str = "a9993e364706816aba3e25717850c26c9cd0d89d";
 
 #[derive(Default)]
 struct Catalog {
     versions: BTreeMap<String, Vec<serde_json::Value>>,
+    offline: BTreeSet<String>,
     deleted: BTreeSet<String>,
+    forge: BTreeMap<u32, serde_json::Value>,
     batches: Mutex<Vec<Vec<String>>>,
 }
 
@@ -30,6 +35,9 @@ impl ModrinthCatalog for Catalog {
         project: &mr::ProjectKey,
         filters: &mr::VersionFilters,
     ) -> Result<Vec<mr::Version>, mr::CatalogError> {
+        if self.offline.contains(project.as_str()) {
+            return Err(mr::CatalogError::Transport);
+        }
         if self.deleted.contains(project.as_str()) {
             return Err(mr::CatalogError::NotFound);
         }
@@ -90,14 +98,18 @@ impl ModrinthCatalog for Catalog {
 impl CurseForgeCatalog for Catalog {
     async fn project_files(
         &self,
-        _: u32,
+        id: u32,
         _: &cf::FileFilters,
-        _: cf::PageRequest,
+        page: cf::PageRequest,
     ) -> Result<cf::Page<cf::File>, cf::CatalogError> {
-        unreachable!()
+        let data: Vec<_> = self.forge.get(&id).into_iter().cloned().collect();
+        Ok(serde_json::from_value(json!({
+            "data": data,
+            "pagination": { "index": page.index(), "pageSize": page.size(), "resultCount": data.len(), "totalCount": data.len() },
+        })).unwrap())
     }
     fn configured(&self) -> bool {
-        false
+        !self.forge.is_empty()
     }
     async fn fingerprints(&self, _: &[u32]) -> Result<FingerprintMatches, cf::CatalogError> {
         unreachable!()

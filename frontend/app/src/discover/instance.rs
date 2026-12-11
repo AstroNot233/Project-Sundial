@@ -104,8 +104,8 @@ impl Discover {
     ) {
         self.clear_results(cx);
         self.mode = Mode::Search;
-        if self.provider.platform().is_none() {
-            self.set_provider(super::Provider::Modrinth, window, cx);
+        if self.scope == super::SearchScope::Only(super::Provider::BbsMc) {
+            self.set_scope(super::SearchScope::All, window, cx);
         }
         source
             .inventory_events

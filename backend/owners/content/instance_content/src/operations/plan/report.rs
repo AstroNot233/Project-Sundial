@@ -18,6 +18,7 @@ pub struct PlannedInstall {
 pub enum PlanNoteKind {
     PreRelease,
     PinnedFallback,
+    SourceFallback,
 }
 
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]

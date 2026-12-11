@@ -2,61 +2,54 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use axlauncher_core::desktop::content_catalog::{
-    MatchInputError, ProjectKind, Provider, Query, SearchSort,
+    MatchInputError, ProjectKind, Query, SearchOrder, SearchScope,
 };
 
 use super::Mode;
 
-const SORT_OPTIONS: [(Option<SearchSort>, &str); 4] = [
-    (None, "discover.sort.automatic"),
-    (Some(SearchSort::Downloads), "discover.sort.downloads"),
-    (Some(SearchSort::Relevance), "discover.sort.relevance"),
-    (Some(SearchSort::Featured), "discover.sort.featured"),
-];
-
-pub(super) fn sort_options(
-    provider: Provider,
-) -> impl Iterator<Item = (Option<SearchSort>, &'static str)> {
-    SORT_OPTIONS
-        .into_iter()
-        .filter(move |(sort, _)| sort.is_none_or(|sort| sort.is_supported_by(provider)))
-}
-
-fn automatic_sort(provider: Provider, term: &str) -> SearchSort {
-    if term.is_empty() {
-        return SearchSort::Downloads;
-    }
-    match provider {
-        Provider::Modrinth | Provider::BbsMc => SearchSort::Relevance,
-        Provider::CurseForge => SearchSort::Featured,
-    }
+pub(super) fn sort_options() -> impl Iterator<Item = (SearchOrder, &'static str)> {
+    [
+        (SearchOrder::Automatic, "discover.sort.automatic"),
+        (SearchOrder::Downloads, "discover.sort.downloads"),
+    ]
+    .into_iter()
 }
 
 pub(super) fn query_for(
-    provider: Provider,
+    scope: SearchScope,
     mode: Mode,
     value: &str,
-    kind: Option<ProjectKind>,
-    sort: Option<SearchSort>,
+    kind: ProjectKind,
+    order: SearchOrder,
 ) -> Result<Query, &'static str> {
     let value = value.trim();
     match mode {
         Mode::Search => Ok(Query::Search {
+            scope,
             target: None,
             term: value.to_owned(),
             kind,
-            sort: Some(sort.unwrap_or_else(|| automatic_sort(provider, value))),
+            order,
             cursor: None,
         }),
-        Mode::Project if value.is_empty() => Err("discover.enter-project"),
-        Mode::Project => Ok(Query::Project {
-            key: value.to_owned(),
-            kind,
-        }),
-        Mode::Match => Query::match_file(provider, value).map_err(|error| match error {
+        Mode::Project => {
+            let SearchScope::Only(provider) = scope else {
+                return Err("discover.project-source-required");
+            };
+            if value.is_empty() {
+                return Err("discover.enter-project");
+            }
+            Ok(Query::Project {
+                provider,
+                key: value.to_owned(),
+                kind: Some(kind),
+            })
+        }
+        Mode::Match => Query::match_file(scope, value).map_err(|error| match error {
             MatchInputError::Sha1 => "discover.invalid-sha1",
             MatchInputError::Fingerprint => "discover.invalid-fingerprint",
             MatchInputError::Unsupported => "discover.match-unavailable",
+            MatchInputError::Unrecognized => "discover.invalid-match",
         }),
     }
 }
