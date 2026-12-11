@@ -5,11 +5,13 @@ use std::time::{Duration, Instant, SystemTime};
 use axlauncher_observability::{Metrics, metric, redact_url};
 use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderMap, LOCATION, RETRY_AFTER};
 use reqwest::{Client, Method, RequestBuilder, Response, StatusCode};
+use tokio::time::{Instant as DeadlineClock, sleep};
 use tracing::Instrument;
 use url::Url;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(12);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const RETRY_DELAY: Duration = Duration::from_millis(200);
 const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
 const DEFAULT_COOLDOWN_SECONDS: u32 = 60;
 
@@ -93,7 +95,7 @@ impl MetadataHttp {
                 .header(CONTENT_TYPE, "application/json")
                 .body(body),
         };
-        let response = send_catalog_request(request.header(ACCEPT, accept))
+        let response = send_api_request(request.header(ACCEPT, accept), REQUEST_TIMEOUT)
             .await
             .map_err(request_error)?;
         let status = response.status();
@@ -102,22 +104,38 @@ impl MetadataHttp {
     }
 }
 
-/// Retries a metadata read once if the connection fails before a response arrives.
-pub(super) async fn send_catalog_request(request: RequestBuilder) -> reqwest::Result<Response> {
+/// API reads can reconnect once using the time left in the client's request budget.
+pub(super) async fn send_api_request(
+    request: RequestBuilder,
+    request_timeout: Duration,
+) -> reqwest::Result<Response> {
     let (client, request) = request.build_split();
     let request = request?;
     let retry = match *request.method() {
         Method::GET | Method::HEAD => request.try_clone(),
-        _ => None,
+        _ => return client.execute(request).await,
     };
+    let budget = request.timeout().copied().unwrap_or(request_timeout);
+    let started = DeadlineClock::now();
     let result = client.execute(request).await;
-    if let (Some(retry), Err(error)) = (retry, &result)
-        && error.is_request()
-        && !error.is_timeout()
-    {
-        return client.execute(retry).await;
+    let (Some(mut retry), Err(error)) = (retry, &result) else {
+        return result;
+    };
+    if !retryable_read_error(error) || budget.saturating_sub(started.elapsed()) <= RETRY_DELAY {
+        return result;
     }
-    result
+    sleep(RETRY_DELAY).await;
+    let remaining = budget.saturating_sub(started.elapsed());
+    if remaining.is_zero() {
+        return result;
+    }
+    *retry.timeout_mut() = Some(remaining);
+    client.execute(retry).await
+}
+
+fn retryable_read_error(error: &reqwest::Error) -> bool {
+    // A connection deadline can expire before the overall request deadline.
+    error.is_connect() || (error.is_request() && !error.is_timeout())
 }
 
 async fn metadata(response: Response) -> Result<MetadataResponse, MetadataError> {

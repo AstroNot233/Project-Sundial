@@ -6,7 +6,7 @@
 use std::io::{self, Read};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use axlauncher_network_spi::{
     DownloadBody, DownloadMirror, DownloadProtocol, DownloadResponse, FetchError, FetchKind,
@@ -26,6 +26,8 @@ mod transfer;
 
 pub use dns::{DnsResolution, DohConfig, DohUpstream};
 pub use mirrors::{MirrorHosts, MirrorPreference, MirrorSettings};
+
+const METADATA_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// A network provider that has not been given a transport yet.
 ///
@@ -103,8 +105,6 @@ impl ReqwestNetwork {
         allow: Option<fn(&Url) -> bool>,
         range_redirect_host: Option<&'static str>,
     ) -> Result<Self, FetchError> {
-        use std::time::Duration;
-
         let resolver = Arc::new(dns::DohResolver::new(config)?);
         let user_agent = format!(
             "Axolotl-Launcher/{} ({})",
@@ -132,7 +132,7 @@ impl ReqwestNetwork {
             })
             .transpose()?;
         Ok(Self {
-            client: build(builder().timeout(Duration::from_secs(120)))?,
+            client: build(builder().timeout(METADATA_TIMEOUT))?,
             file_auto: file_pool::FilePool::build(builder)?,
             file_http1: build(builder().http1_only())?,
             file_http2: file_pool::FilePool::build(|| builder().http2_prior_knowledge())?,
@@ -195,10 +195,7 @@ impl ReqwestNetwork {
             Some(quota) => Some(quota.acquire().await.expect("mirror quota is never closed")),
             None => None,
         };
-        let response = self
-            .client
-            .get(url)
-            .send()
+        let response = metadata::send_api_request(self.client.get(url), METADATA_TIMEOUT)
             .await
             .map_err(|error| self.fetch_request_error(url, error))?;
         let status = response.status();

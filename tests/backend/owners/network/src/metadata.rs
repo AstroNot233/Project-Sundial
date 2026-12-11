@@ -1,15 +1,28 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::time::Duration;
+use std::{
+    future::pending,
+    net::SocketAddr,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
-use reqwest::{Client, Method, StatusCode};
+use reqwest::{
+    Client, Method, StatusCode,
+    dns::{Addrs, Name, Resolve, Resolving},
+};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     net::{TcpListener, TcpStream},
 };
 
-use super::send_catalog_request;
+use super::send_api_request;
+
+const REQUEST_BUDGET: Duration = Duration::from_secs(2);
 
 #[tokio::test]
 async fn retries_disconnected_catalog_reads_once() {
@@ -18,7 +31,7 @@ async fn retries_disconnected_catalog_reads_once() {
         let url = format!("http://{}/project", listener.local_addr().unwrap());
         let server = tokio::spawn(disconnect_then_respond(listener));
 
-        let response = send_catalog_request(client().request(method, url))
+        let response = send_api_request(client().request(method, url), REQUEST_BUDGET)
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
@@ -26,9 +39,52 @@ async fn retries_disconnected_catalog_reads_once() {
     }
 }
 
+#[tokio::test]
+async fn a_connection_timeout_retries_within_the_request_budget() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let client = Client::builder()
+        .no_proxy()
+        .dns_resolver(Arc::new(StallFirstLookup {
+            address,
+            stalled: AtomicBool::new(false),
+        }))
+        .connect_timeout(Duration::from_millis(250))
+        .timeout(REQUEST_BUDGET)
+        .build()
+        .unwrap();
+    let url = format!("http://catalog.test:{}/project", address.port());
+    let server = tokio::spawn(async move { respond_ok(&listener).await });
+
+    let response = send_api_request(client.get(url), REQUEST_BUDGET)
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    server.await.unwrap();
+}
+
+struct StallFirstLookup {
+    address: SocketAddr,
+    stalled: AtomicBool,
+}
+
+impl Resolve for StallFirstLookup {
+    fn resolve(&self, _: Name) -> Resolving {
+        if !self.stalled.swap(true, Ordering::Relaxed) {
+            return Box::pin(pending());
+        }
+        let addresses: Addrs = Box::new(std::iter::once(self.address));
+        Box::pin(async { Ok(addresses) })
+    }
+}
+
 async fn disconnect_then_respond(listener: TcpListener) {
     drop(read_request(&listener).await);
-    read_request(&listener)
+    respond_ok(&listener).await;
+}
+
+async fn respond_ok(listener: &TcpListener) {
+    read_request(listener)
         .await
         .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
         .await
@@ -44,9 +100,32 @@ async fn a_disconnected_post_is_not_replayed() {
         listener
     });
 
-    let error = send_catalog_request(client().post(url)).await.unwrap_err();
+    let error = send_api_request(client().post(url), REQUEST_BUDGET)
+        .await
+        .unwrap_err();
     assert!(!error.is_timeout());
     let listener = server.await.unwrap();
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), listener.accept())
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn consuming_the_request_deadline_does_not_start_another_attempt() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/project", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        let stream = read_request(&listener).await;
+        (listener, stream)
+    });
+    let budget = Duration::from_millis(250);
+    let request = client().get(url).timeout(budget);
+
+    let error = send_api_request(request, REQUEST_BUDGET).await.unwrap_err();
+    assert!(error.is_timeout());
+    let (listener, _stream) = server.await.unwrap();
     assert!(
         tokio::time::timeout(Duration::from_millis(100), listener.accept())
             .await
@@ -57,7 +136,7 @@ async fn a_disconnected_post_is_not_replayed() {
 fn client() -> Client {
     Client::builder()
         .no_proxy()
-        .timeout(Duration::from_secs(2))
+        .timeout(REQUEST_BUDGET)
         .build()
         .unwrap()
 }
