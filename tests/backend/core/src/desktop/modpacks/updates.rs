@@ -81,3 +81,33 @@ fn installed() -> PackLink {
         options: std::collections::BTreeSet::new(),
     }
 }
+
+#[test]
+fn a_check_never_queues_behind_the_system_lane() {
+    use axlauncher_state::profile;
+    use axlauncher_storage::{DataDir, DataPath};
+
+    let root = tempfile::tempdir().unwrap();
+    let data = DataDir::isolated(root.path()).unwrap();
+    let profiles = data.path(DataPath::Profiles);
+    profile::create(profiles, "Unlinked", profile::Game::new("1.21.11")).unwrap();
+    let entry = profile::discover(profiles).instances.remove(0);
+    let lifecycle = crate::desktop::events::DesktopLifecycle::start().unwrap();
+    let events = lifecycle.events();
+    let busy = EventEnvelope::new(
+        EventScope::System,
+        EventOrigin::User,
+        Check(ContentInstance::new(&entry)),
+    );
+    let options = CallbackOptions::new("busy-system", 0, Duration::from_secs(60));
+    let _busy = events.query(busy, options, |_| {
+        std::future::pending::<Result<(), ModpackInstallError>>()
+    });
+    let reply = check(&events, data.into(), ContentInstance::new(&entry));
+    let (sent, received) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let result = futures::executor::block_on(reply);
+        sent.send(matches!(result, Err(ModpackInstallError::Preparation(_))))
+    });
+    assert!(received.recv_timeout(Duration::from_secs(10)).unwrap());
+}

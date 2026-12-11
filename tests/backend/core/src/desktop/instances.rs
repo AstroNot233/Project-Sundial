@@ -1,15 +1,16 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::sync::mpsc;
+use std::sync::{Mutex, mpsc};
 use std::time::Duration;
 
 use axlauncher_event::{
-    BusConfig, CallbackError, CallbackOptions, DispatchOutcome, EventBus, EventEnvelope, PostHook,
-    PublishRejection, Registration,
+    BusConfig, CallbackError, CallbackOptions, DispatchOutcome, EventBus, EventEnvelope,
+    EventOrigin, EventPayload, PostHook, PublishRejection, Registration,
 };
 
 use super::*;
+use crate::desktop::events::publish_reserved;
 use crate::desktop::instance_model::InstanceKey;
 use std::num::NonZeroU64;
 use uuid::Uuid;
@@ -176,15 +177,15 @@ fn create_profiles(instances: &DesktopInstances) -> (PathBuf, Profile) {
 
 fn apply_selections(data: &DataDir, events: &DesktopEvents, first: InstanceId, second: InstanceId) {
     let prepare = |previous, selected| {
-        InstanceRoot::Workspace
-            .prepare_selection(
-                &data.clone().into(),
-                events,
-                previous,
-                Some(selected),
-                EventOrigin::User,
-            )
-            .unwrap()
+        InstanceSelection::prepare(
+            &InstanceRoot::Workspace,
+            &data.clone().into(),
+            events,
+            previous,
+            Some(selected),
+            EventOrigin::User,
+        )
+        .unwrap()
     };
     prepare(None, first).unwrap().applied();
     assert!(prepare(Some(first), first).is_none());
@@ -242,7 +243,7 @@ async fn duplicate_instance_commit_envelopes_dispatch_only_once() {
             InstanceCommitted {
                 commit,
                 selection: Arc::default(),
-                discovery: None,
+                update: None,
             },
             None,
         )

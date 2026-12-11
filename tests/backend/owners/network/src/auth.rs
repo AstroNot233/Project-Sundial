@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::thread;
 
@@ -18,7 +18,9 @@ fn fallen_proxy_preserves_minecraft_methods_paths_and_queries() {
     ] {
         let original = format!("https://api.minecraftservices.com{path}");
         let mut request = Request::new(&original, "test").with_minecraft_service();
-        request.body = body;
+        if let Some(body) = body {
+            request = request.with_body(body);
+        }
         assert_eq!(
             fallen_service_url(&request, &host).unwrap().as_str(),
             format!("https://services.proxy.example.invalid{path}")
@@ -55,8 +57,7 @@ async fn desktop_auth_rejects_http_without_connecting() {
     listener.set_nonblocking(true).unwrap();
     let url = format!("http://{}/test", listener.local_addr().unwrap());
     let key = ApiKey::new(&"x".repeat(32)).unwrap();
-    let mut request = Request::new(&url, "test");
-    request.set_api_key(&key);
+    let request = Request::keyed(&url, "test", &key);
 
     let result = AuthHttp::desktop(crate::DnsResolution::Doh)
         .unwrap()
@@ -75,9 +76,8 @@ async fn sends_api_key_and_user_agent_and_only_returns_safe_error_metadata() {
     let key = ApiKey::new(&"x".repeat(32)).unwrap();
     let expected = key.clone();
     let (url, server) =
-        serve_once(move |stream, headers| reject_request(stream, headers, &expected));
-    let mut request = Request::new(&url, "Axolotl-Launcher/test");
-    request.set_api_key(&key);
+        serve_once(move |stream, _, headers| reject_request(stream, headers, &expected));
+    let request = Request::keyed(&url, "Axolotl-Launcher/test", &key);
     let response = loopback(Duration::from_secs(3))
         .send(request)
         .await
@@ -109,7 +109,7 @@ fn reject_request(stream: &mut TcpStream, headers: Vec<(String, String)>, key: &
 #[tokio::test]
 async fn a_keyed_request_does_not_follow_redirects() {
     let key = ApiKey::new(&"x".repeat(32)).unwrap();
-    let (url, server) = serve_once(|stream, _| {
+    let (url, server) = serve_once(|stream, _, _| {
         stream
             .write_all(
                 b"HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:9/\r\n\
@@ -117,8 +117,7 @@ async fn a_keyed_request_does_not_follow_redirects() {
             )
             .unwrap();
     });
-    let mut request = Request::new(&url, "test");
-    request.set_api_key(&key);
+    let request = Request::keyed(&url, "test", &key);
     let response = loopback(Duration::from_secs(3))
         .send(request)
         .await
@@ -130,13 +129,12 @@ async fn a_keyed_request_does_not_follow_redirects() {
 #[tokio::test]
 async fn a_stalled_keyed_http_response_returns_timeout() {
     let (stop, wait) = std::sync::mpsc::channel();
-    let (url, server) = serve_once(move |_, _| {
+    let (url, server) = serve_once(move |_, _, _| {
         let _ = wait.recv_timeout(Duration::from_secs(5));
     });
     let key = ApiKey::new(&"x".repeat(32)).unwrap();
-    let mut request = Request::new(&url, "test");
-    request.set_api_key(&key);
-    let result = loopback(Duration::from_millis(150)).send(request).await;
+    let request = Request::keyed(&url, "test", &key).with_timeout(Duration::from_millis(150));
+    let result = loopback(Duration::from_secs(3)).send(request).await;
     assert!(matches!(result, Err(TransportError::Timeout)));
     let _ = stop.send(());
     server.join().unwrap();
@@ -156,7 +154,7 @@ fn loopback(timeout: Duration) -> AuthHttp {
 }
 
 fn serve_once(
-    reply: impl FnOnce(&mut TcpStream, Vec<(String, String)>) + Send + 'static,
+    reply: impl FnOnce(&mut TcpStream, String, Vec<(String, String)>) + Send + 'static,
 ) -> (String, thread::JoinHandle<()>) {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let url = format!("http://{}/test", listener.local_addr().unwrap());
@@ -165,20 +163,87 @@ fn serve_once(
         stream
             .set_read_timeout(Some(Duration::from_secs(5)))
             .unwrap();
-        let headers = request_headers(&mut stream);
-        reply(&mut stream, headers);
+        let (method, headers) = request_head(&mut stream);
+        reply(&mut stream, method, headers);
     });
     (url, server)
 }
 
-fn request_headers(stream: &mut TcpStream) -> Vec<(String, String)> {
-    BufReader::new(stream)
-        .lines()
-        .map(|line| line.expect("request must contain a header block"))
-        .take_while(|line| !line.is_empty())
+fn request_head(stream: &mut TcpStream) -> (String, Vec<(String, String)>) {
+    let mut bytes = Vec::new();
+    let mut byte = [0];
+    while bytes.len() < 32 * 1024 {
+        stream.read_exact(&mut byte).unwrap();
+        bytes.push(byte[0]);
+        if bytes.ends_with(b"\r\n\r\n") {
+            break;
+        }
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    let mut lines = text.lines();
+    let method = lines
+        .next()
+        .and_then(|line| line.split_whitespace().next())
+        .unwrap_or_default()
+        .to_owned();
+    let headers = lines
         .filter_map(|line| {
             let (name, value) = line.split_once(':')?;
             Some((name.to_owned(), value.trim().to_owned()))
         })
-        .collect()
+        .collect();
+    (method, headers)
+}
+
+#[tokio::test]
+async fn delete_sends_a_gzip_body() {
+    let (url, server) = serve_once(check_gzip_delete);
+    let request = Request::delete(&url, "test").with_body(Body::GzipJson(r#"{"files":[]}"#.into()));
+    assert_eq!(
+        loopback(Duration::from_secs(3))
+            .send(request)
+            .await
+            .unwrap()
+            .status,
+        200
+    );
+    server.join().unwrap();
+}
+
+fn check_gzip_delete(stream: &mut TcpStream, method: String, headers: Vec<(String, String)>) {
+    assert_eq!(method, "DELETE");
+    let header = |expected: &str| {
+        headers
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(expected))
+            .map(|(_, value)| value.as_str())
+    };
+    assert_eq!(header("content-encoding"), Some("gzip"));
+    let length = header("content-length").unwrap().parse().unwrap();
+    let mut compressed = vec![0; length];
+    stream.read_exact(&mut compressed).unwrap();
+    let mut decoded = String::new();
+    flate2::read::GzDecoder::new(compressed.as_slice())
+        .read_to_string(&mut decoded)
+        .unwrap();
+    assert_eq!(decoded, r#"{"files":[]}"#);
+    stream
+        .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
+        .unwrap();
+}
+
+#[tokio::test]
+async fn unkeyed_rate_limits_preserve_retry_after_and_bounded_body() {
+    let (url, server) = serve_once(|stream, _, _| {
+        stream
+            .write_all(b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 7\r\nContent-Length: 4\r\nConnection: close\r\n\r\nbusy")
+            .unwrap();
+    });
+    let response = loopback(Duration::from_secs(3))
+        .send(Request::new(&url, "test"))
+        .await
+        .unwrap();
+    assert_eq!(response.retry_after_seconds, Some(7));
+    assert_eq!(response.body, b"busy");
+    server.join().unwrap();
 }

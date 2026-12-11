@@ -3,7 +3,6 @@
 
 use super::*;
 use crate::desktop::content_catalog::Cursor;
-use axlauncher_storage::DataDir;
 
 fn project(id: &str) -> ProjectSummary {
     ProjectSummary {
@@ -39,8 +38,7 @@ fn ids(page: &Page<ProjectSummary>) -> Vec<&str> {
 
 #[tokio::test]
 async fn bundled_create_names_find_the_original_project_in_both_catalogs() {
-    let root = tempfile::tempdir().unwrap();
-    let names = NameIndex::embedded(&DataDir::isolated(root.path()).unwrap()).unwrap();
+    let names = axlauncher_content_names::embedded().unwrap();
     for (provider, create, fabric, minimap) in [
         (Provider::Modrinth, "LNytGWDc", "Xbc0uyRg", "1bokaNcj"),
         (Provider::CurseForge, "328085", "624165", "263420"),

@@ -4,8 +4,7 @@
 use axlauncher_storage::DataDir;
 
 use crate::desktop::{
-    content::ContentInstance,
-    instance_model::{InstanceRoot, discover_roots},
+    content::ContentInstance, instance_discovery::discover_roots, instance_model::InstanceRoot,
 };
 
 pub(super) fn instances(data: &DataDir) -> Vec<ContentInstance> {

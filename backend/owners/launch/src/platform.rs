@@ -142,8 +142,11 @@ pub(crate) fn sibling(path: &Path, mode: JavaMode) -> Option<PathBuf> {
 pub(crate) fn hide_console(command: &mut Command) {
     #[cfg(windows)]
     command.creation_flags(CREATE_NO_WINDOW);
-    #[cfg(not(windows))]
-    let _ = command;
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
 }
 
 #[cfg(test)]

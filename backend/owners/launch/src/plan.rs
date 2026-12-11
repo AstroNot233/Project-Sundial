@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use axlauncher_attributes::{compat, compat_scope};
 use axlauncher_network_spi::ServiceHost;
-use axlauncher_spi::LaunchCommand;
+use axlauncher_spi::game::LaunchCommand;
 use axlauncher_storage::{GameDir, GameLayout, VersionPath};
 
 use crate::arguments::{self, Values};
@@ -21,6 +21,8 @@ use crate::version::{Library, Version};
 /// Where a version's files live, and the values only the launcher can supply.
 #[derive(Debug, Clone)]
 pub struct Layout {
+    pub game_marker: Option<String>,
+    pub java_major: Option<u32>,
     /// The directory holding `versions/`, `libraries/` and `assets/`.
     pub game_root: GameDir,
     /// The instance's own directory, which the game writes its files into.
@@ -81,6 +83,9 @@ impl YggdrasilAgent {
 }
 
 impl Session {
+    pub fn diagnostic_identity(&self) -> (&str, &str, Option<&str>) {
+        (&self.player_name, &self.uuid, self.xuid.as_deref())
+    }
     /// A session with no account behind it. The token is the placeholder the
     /// game accepts for offline play.
     pub fn offline(player_name: impl Into<String>) -> Self {
@@ -160,7 +165,7 @@ impl Session {
         self.user_type == "msa" || self.agent.is_some()
     }
 
-    pub(super) fn console_secret(&self) -> Option<&str> {
+    pub fn console_secret(&self) -> Option<&str> {
         (self.has_online_token() && !self.access_token.is_empty())
             .then_some(self.access_token.as_str())
     }
@@ -268,6 +273,8 @@ pub fn build(
         append_fallen_proxy_arguments(&mut args, host.as_str());
     }
     args.extend(version.logging_argument(&layout.game_root));
+    args.extend(layout.game_marker.clone());
+    args.extend(console_encoding(layout.java_major));
     args.push(version.main_class.clone());
 
     let modern = arguments::resolved(&arguments.game, target, &values);
@@ -419,3 +426,28 @@ pub fn on_classpath(library: &Library) -> bool {
 #[cfg(test)]
 #[path = "../../../../tests/backend/owners/launch/src/plan/tests.rs"]
 mod tests;
+
+fn console_encoding(major: Option<u32>) -> Vec<String> {
+    let mut arguments = Vec::new();
+    if major.is_none_or(|major| major >= 19) {
+        arguments.extend([
+            "-Dstdout.encoding=UTF-8".to_owned(),
+            "-Dstderr.encoding=UTF-8".to_owned(),
+        ]);
+    }
+    if major.is_none_or(|major| major < 19) {
+        arguments.extend(older_console_encoding());
+    }
+    arguments
+}
+
+#[compat(
+    reason = "Java 18 and older read sun.stdout.encoding",
+    remove_when = "Java 18 runtimes are dropped"
+)]
+fn older_console_encoding() -> [String; 2] {
+    [
+        "-Dsun.stdout.encoding=UTF-8".to_owned(),
+        "-Dsun.stderr.encoding=UTF-8".to_owned(),
+    ]
+}

@@ -16,9 +16,15 @@ members = [
   "backend/owners/content/content_names",
   "backend/owners/content/instance_content",
   "backend/owners/content/mod_metadata",
-  "backend/owners/install",
+  "backend/owners/crash_analysis",
+  "backend/owners/download_engine",
+  "backend/owners/game_window",
+  "backend/owners/installation/install",
+  "backend/owners/installation/install_runtime",
+  "backend/owners/installation/loader",
+  "backend/owners/java_discovery",
   "backend/owners/launch",
-  "backend/owners/loader",
+  "backend/owners/log_share",
   "backend/owners/mc_version",
   "backend/owners/minecraft_instances",
   "backend/owners/modpack",
@@ -28,12 +34,7 @@ members = [
   "backend/owners/storage",
   "backend/owners/storage/layout",
   "backend/workers/accounts",
-  "backend/workers/download",
   "backend/workers/host",
-  "backend/workers/installation",
-  "backend/workers/instance_settings",
-  "backend/workers/java_discovery",
-  "backend/workers/modrinth",
   "frontend/app",
   "frontend/content-render",
   "frontend/ui",
@@ -62,10 +63,14 @@ license = "GPL-3.0-only"
 
 [workspace.dependencies]
 atomicwrites = "0.4.4"
+axlauncher_crash_analysis = { path = "backend/owners/crash_analysis" }
+axlauncher_game_window = { path = "backend/owners/game_window" }
+axlauncher_log_share = { path = "backend/owners/log_share" }
 cap-fs-ext = "4.0.3"
 cap-std = "4.0.3"
 dirs = "7"
 embed-resource = "3.0.12"
+flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
 # gpui-kit 0.10.0 一揽子锁定 GPUI 家族（gpui-pre 0.3.12 快照、gpui-base、
 # gpui-component 与 Lucide 资源），是 Zed crates/gpui 的长期跟进快照。
 # 升级时须整体升级 gpui-kit，不要单独改 gpui-pre。
@@ -76,13 +81,18 @@ html5ever = "0.40.1"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 markdown = "1.0.0"
 markup5ever_rcdom = "0.40.1"
+objc2-core-foundation = { version = "0.3.2", default-features = false }
+objc2-core-graphics = { version = "0.3.2", default-features = false }
 proc-macro2 = "1.0.107"
+regex = "1.13.2"
 rust-embed = { version = "8.14.0", features = ["debug-embed"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 syn = "3.0.10"
+toml = { version = "1", default-features = false, features = ["parse", "serde"] }
 tracing = { version = "0.1.44", features = ["std"] }
 tracing-subscriber = { version = "0.3.20", features = ["ansi", "env-filter", "fmt", "json"] }
+x11rb = { version = "0.13.2", default-features = false }
 
 async-lock = "3.4.2"
 fastrand = "2.5.0"
@@ -141,17 +151,18 @@ axlauncher_content_names = { path = "backend/owners/content/content_names" }
 axlauncher_content_render = { path = "frontend/content-render" }
 axlauncher_core = { path = "backend/core" }
 axlauncher_domain = { path = "backend/contracts/domain" }
-axlauncher_download_engine = { path = "backend/workers/download" }
+axlauncher_download_engine = { path = "backend/owners/download_engine" }
 axlauncher_download_spi = { path = "backend/contracts/download_spi" }
 axlauncher_event = { path = "backend/event" }
 axlauncher_frontend = { path = "frontend/app" }
 axlauncher_host = { path = "host/entry" }
 axlauncher_i18n = { path = "shared/i18n" }
-axlauncher_install = { path = "backend/owners/install" }
-axlauncher_install_runtime = { path = "backend/workers/installation" }
+axlauncher_install = { path = "backend/owners/installation/install" }
+axlauncher_install_runtime = { path = "backend/owners/installation/install_runtime" }
 axlauncher_instance_content = { path = "backend/owners/content/instance_content" }
+axlauncher_java_discovery = { path = "backend/owners/java_discovery" }
 axlauncher_launch = { path = "backend/owners/launch" }
-axlauncher_loader = { path = "backend/owners/loader" }
+axlauncher_loader = { path = "backend/owners/installation/loader" }
 axlauncher_mc_version = { path = "backend/owners/mc_version" }
 axlauncher_minecraft_instances = { path = "backend/owners/minecraft_instances" }
 axlauncher_mod_metadata = { path = "backend/owners/content/mod_metadata" }
@@ -167,10 +178,9 @@ axlauncher_storage = { path = "backend/owners/storage" }
 axlauncher_storage_layout = { path = "backend/owners/storage/layout" }
 axlauncher_ui = { path = "frontend/ui" }
 axlauncher_worker = { path = "backend/workers/host" }
-jiff = { version = "=1.1.0", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
+jiff = { version = "=1.1.0", default-features = false, features = ["serde", "std", "tz-system", "tzdb-zoneinfo"] }
 sysinfo = { version = "0.40.4", default-features = false }
 thiserror = "2.0.21"
-time = { version = "0.3.55", features = ["serde-well-known"] }
 windows-registry = "0.101.0"
 windows-sys = "0.61.2"
 

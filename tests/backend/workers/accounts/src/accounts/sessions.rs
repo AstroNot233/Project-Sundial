@@ -276,8 +276,8 @@ impl AuthNetwork for Exchange {
                 .path()
                 .ends_with(expected_path)
         );
-        if let Some(Body::Form(form)) = request.body {
-            self.forms.lock().unwrap().push(form);
+        if let Some(Body::Form(form)) = request.body() {
+            self.forms.lock().unwrap().push(form.clone());
         }
         if matches!(
             expected_path,

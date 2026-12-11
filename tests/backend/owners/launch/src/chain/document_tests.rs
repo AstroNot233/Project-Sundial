@@ -165,3 +165,17 @@ fn a_version_with_nothing_beneath_it_runs_from_its_own_folder() {
 
     assert_eq!(resolved.jar_id(), "1.21.11");
 }
+
+#[test]
+fn diagnostic_version_documents_skip_hard_linked_json() {
+    let root = TempRoot::new();
+    write(root.path(), "1.21", r#"{"id":"1.21","mainClass":"Main"}"#);
+    let game = GameDir::new(root.path(), GameLayout::Axolotl);
+    let path = version::document_path(&game, "1.21").unwrap();
+    assert_eq!(documents(&game, "1.21").unwrap().len(), 1);
+    fs::hard_link(path, root.path().join("unrelated.json")).unwrap();
+    assert!(matches!(
+        documents(&game, "1.21"),
+        Err(ChainError::Document { .. })
+    ));
+}

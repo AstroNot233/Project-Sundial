@@ -6,7 +6,8 @@
 //! The platforms differ in who draws the window controls:
 //!
 //! - macOS draws its traffic lights at the start edge. The bar leaves room
-//!   for them and centers them on its height.
+//!   for them and centers them on its height. In fullscreen the bar supplies
+//!   its own close and exit fullscreen controls.
 //! - Windows hit-tests the drawn caption buttons natively, through their
 //!   window control areas.
 //! - Linux requests client decorations. When the compositor grants them,
@@ -40,10 +41,10 @@ use gpui_kit::component::TitleBar;
 use gpui_kit::prelude::FluentBuilder;
 
 use crate::{
-    ActiveTheme, AnyElement, App, Decorations, Entity, Icon, IconName, Image, ImageFormat,
-    InteractiveElement, IntoElement, MouseButton, MouseMoveEvent, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, Window, WindowControlArea, WindowOptions, div, h_flex, img,
-    point, px,
+    ActiveTheme, AnyElement, App, Button, ButtonVariants, Decorations, Div, Entity, Icon, IconName,
+    Image, ImageFormat, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, WindowControlArea,
+    WindowOptions, div, h_flex, img, point, px,
 };
 
 const TITLE_BAR_HEIGHT: crate::Pixels = px(44.);
@@ -98,9 +99,19 @@ fn client_decorations() -> Option<crate::WindowDecorations> {
 /// Builds the 44px title bar with the brand mark and name and the window controls.
 pub fn shell_title_bar(
     brand: impl Into<SharedString>,
+    close_label: &'static str,
+    exit_fullscreen_label: &'static str,
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement {
+    let is_macos = cfg!(target_os = "macos");
+    let macos_fullscreen = is_macos && window.is_fullscreen();
+    // AppKit can reveal its traffic lights even while the window is in fullscreen.
+    let start_inset = if is_macos {
+        TRAFFIC_LIGHT_INSET
+    } else {
+        TITLE_BAR_START
+    };
     let dragging = window.use_keyed_state("shell-title-bar-drag", cx, |_, _| false);
     // A client-decorated Linux window rounds its corners; the bar must follow them.
     let radii = gpui_kit::component::window_corner_radii(window, cx);
@@ -113,17 +124,48 @@ pub fn shell_title_bar(
         .flex_shrink_0()
         .justify_between()
         .bg(cx.theme().title_bar)
+        .pl(start_inset)
         // Windows handles a double click on the drag area itself.
-        .when(cfg!(target_os = "macos"), |bar| {
-            bar.pl(TRAFFIC_LIGHT_INSET)
-                .on_double_click(|_, window, _| window.titlebar_double_click())
+        .when(is_macos && !macos_fullscreen, |bar| {
+            bar.on_double_click(|_, window, _| window.titlebar_double_click())
         })
-        .when(!cfg!(target_os = "macos"), |bar| bar.pl(TITLE_BAR_START))
         .when(cfg!(target_os = "linux"), |bar| {
             bar.on_double_click(|_, window, _| window.zoom_window())
         })
+        .when(macos_fullscreen, |bar| {
+            bar.child(macos_fullscreen_controls(
+                close_label,
+                exit_fullscreen_label,
+            ))
+        })
         .child(drag_region(brand, &dragging, window, cx))
         .children(window_controls(window, cx))
+}
+
+fn macos_fullscreen_controls(
+    close_label: &'static str,
+    exit_fullscreen_label: &'static str,
+) -> Div {
+    h_flex()
+        .flex_shrink_0()
+        .gap_1()
+        .mr_3()
+        .child(
+            Button::new("shell-close")
+                .ghost()
+                .icon(IconName::WindowClose)
+                .accessibility_label(close_label)
+                .tooltip(close_label)
+                .on_click(|_, window, _| window.remove_window()),
+        )
+        .child(
+            Button::new("shell-exit-fullscreen")
+                .ghost()
+                .icon(IconName::WindowRestore)
+                .accessibility_label(exit_fullscreen_label)
+                .tooltip(exit_fullscreen_label)
+                .on_click(|_, window, _| window.toggle_fullscreen()),
+        )
 }
 
 /// The bar's empty area: it moves the window and, on Linux, opens the window menu.

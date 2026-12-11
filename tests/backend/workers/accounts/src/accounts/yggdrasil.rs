@@ -90,10 +90,10 @@ impl AuthNetwork for Provider {
         };
         let expected = Url::parse(&format!("{}{endpoint}", self.root)).unwrap();
         assert_eq!(Url::parse(request.url).unwrap(), expected);
-        let payload: Value = match request.body {
-            Some(Body::Json(body)) => serde_json::from_str(&body).unwrap(),
+        let payload: Value = match request.body() {
+            Some(Body::Json(body)) => serde_json::from_str(body).unwrap(),
             None => Value::Null,
-            Some(Body::Form(_)) => panic!("unexpected form body"),
+            Some(Body::Form(_) | Body::GzipJson(_)) => panic!("unexpected body for JSON request"),
         };
         assert!(request.bearer.is_none());
         Ok(self.reply(step, payload))

@@ -19,7 +19,8 @@
 
 use std::collections::HashSet;
 
-use axlauncher_storage::{GameDir, GameLayout};
+use axlauncher_storage::{DiagnosticDirectory, GameDir, GameLayout};
+use std::io::{self, Read};
 
 use crate::version::{self, Version};
 
@@ -28,6 +29,59 @@ use crate::version::{self, Version};
 /// A real chain is two links, a nested loader at most three. The limit turns a
 /// corrupt document into an error instead of a stack exhausted mid-launch.
 const MAX_DEPTH: usize = 8;
+const MAX_DIAGNOSTIC_DOCUMENT_BYTES: u64 = 8 * 1024 * 1024;
+
+pub(crate) fn documents(game: &GameDir, id: &str) -> Result<Vec<(String, String)>, ChainError> {
+    let directory =
+        DiagnosticDirectory::open(game.root()).map_err(|source| ChainError::Document {
+            source: version::VersionError::Read {
+                path: game.root().to_owned(),
+                source,
+            },
+        })?;
+    let mut documents = Vec::new();
+    let mut next = Some(id.to_owned());
+    let mut visited = HashSet::new();
+    while let Some(id) = next {
+        if !visited.insert(id.clone()) {
+            return Err(ChainError::Cycle { id });
+        }
+        if visited.len() > MAX_DEPTH {
+            return Err(ChainError::TooDeep { id });
+        }
+        let document = diagnostic_document(game, &directory, &id)
+            .map_err(|source| ChainError::Document { source })?;
+        next = document
+            .get("inheritsFrom")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned);
+        documents.push((id, document.to_string()));
+    }
+    Ok(documents)
+}
+
+fn diagnostic_document(
+    game: &GameDir,
+    directory: &DiagnosticDirectory,
+    id: &str,
+) -> Result<serde_json::Value, version::VersionError> {
+    let path = version::document_path(game, id)?;
+    let read = || {
+        let relative = path.strip_prefix(game.root()).map_err(io::Error::other)?;
+        let file = directory.file(relative)?;
+        let mut bytes = Vec::new();
+        file.take(MAX_DIAGNOSTIC_DOCUMENT_BYTES + 1)
+            .read_to_end(&mut bytes)?;
+        (bytes.len() as u64 <= MAX_DIAGNOSTIC_DOCUMENT_BYTES)
+            .then_some(bytes)
+            .ok_or_else(|| io::Error::other("version document exceeds diagnostic read limit"))
+    };
+    let bytes = read().map_err(|source| version::VersionError::Read {
+        path: path.clone(),
+        source,
+    })?;
+    serde_json::from_slice(&bytes).map_err(|source| version::VersionError::Parse { path, source })
+}
 
 /// Why a version could not be resolved against what it inherits from.
 #[derive(Debug)]

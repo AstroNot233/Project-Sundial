@@ -4,7 +4,6 @@
 use super::*;
 use axlauncher_launch::{Java, JavaMode};
 use axlauncher_storage::DirectoryDocument;
-use axlauncher_storage::Document;
 
 fn lifecycle() -> crate::desktop::events::DesktopLifecycle {
     crate::desktop::events::DesktopLifecycle::start().unwrap()
@@ -50,7 +49,7 @@ pub(in crate::desktop) fn test_runtime(home: &Path, major: u32) -> PathBuf {
 fn scan_paths(
     data: &DataDir,
     only_if_empty: bool,
-    scan: impl FnOnce() -> Result<Vec<PathBuf>, String>,
+    scan: impl FnOnce() -> Vec<PathBuf>,
 ) -> Result<JavaCatalog, JavaCatalogError> {
     discover_with(data, only_if_empty, scan, SystemJava::default)
 }
@@ -139,9 +138,9 @@ fn discovery_chooses_after_merging_the_whole_batch_and_keeps_existing_preference
     let [earlier, latest, other] =
         [earlier, latest, other].map(|path| JavaRuntime::inspect(&path).unwrap());
     let initial = scan_paths(&data, true, || {
-        Ok([&earlier, &latest, &other]
+        [&earlier, &latest, &other]
             .map(|runtime| runtime.path().to_owned())
-            .into())
+            .into()
     })
     .unwrap();
     assert_eq!(
@@ -150,7 +149,7 @@ fn discovery_chooses_after_merging_the_whole_batch_and_keeps_existing_preference
     );
 
     set_preferred(&data, 42, earlier.path()).unwrap();
-    let repeated = scan_paths(&data, false, || Ok(vec![latest.path().to_owned()])).unwrap();
+    let repeated = scan_paths(&data, false, || vec![latest.path().to_owned()]).unwrap();
     assert_eq!(repeated.preferred().next(), Some((42, earlier.path())));
     assert!(remove(&data, &lifecycle().events(), earlier.path()).unwrap());
     let remaining = list(&data).unwrap();
@@ -192,7 +191,7 @@ fn startup_scans_only_for_an_empty_saved_list() {
     let data = DataDir::isolated(root.path()).unwrap();
     let path = test_runtime(&root.path().join("system"), 25);
     let runtime = JavaRuntime::inspect(&path).unwrap();
-    let startup = scan_paths(&data, true, || Ok(vec![path.clone()])).unwrap();
+    let startup = scan_paths(&data, true, || vec![path.clone()]).unwrap();
     assert_eq!(startup.preferred().next(), Some((25, runtime.path())));
     std::fs::remove_file(&path).unwrap();
 
@@ -220,7 +219,7 @@ fn adding_a_newer_runtime_keeps_the_preference_until_it_is_removed() {
     )
     .unwrap();
     let newer = JavaRuntime::inspect(&path).unwrap();
-    let added = scan_paths(&data, false, || Ok(vec![path])).unwrap();
+    let added = scan_paths(&data, false, || vec![path]).unwrap();
     assert_eq!(added.preferred().next(), Some((25, first.path())));
     assert!(remove(&data, &lifecycle().events(), newer.path()).unwrap());
     assert_eq!(
@@ -250,7 +249,7 @@ fn startup_merges_only_if_no_other_writer_populated_the_list() {
     let discovered = test_runtime(&root.path().join("discovered"), 43);
     let catalog = scan_paths(&data, true, || {
         add(&data, &path).unwrap();
-        Ok(vec![discovered])
+        vec![discovered]
     })
     .unwrap();
     assert_eq!(catalog.available().len(), 1);
@@ -281,7 +280,7 @@ fn a_removed_runtime_stays_out_of_launch_selection_until_rediscovered() {
     assert!(list(&data).unwrap().available().is_empty());
     assert_eq!(managed(&data).executable_for(42, JavaMode::Console), None);
 
-    let found = scan_paths(&data, false, || Ok(Vec::new())).unwrap();
+    let found = scan_paths(&data, false, Vec::new).unwrap();
     assert_eq!(found.preferred().next(), Some((42, java.path())));
     assert_eq!(
         managed(&data).executable(JavaMode::Console).as_deref(),
@@ -338,10 +337,7 @@ fn bundled_java_is_a_fallback_for_new_preferences_and_can_be_pinned() {
     let [bundled, standalone] =
         [bundled, standalone].map(|path| JavaRuntime::inspect(&path).unwrap());
     let catalog = scan_paths(&data, true, || {
-        Ok(vec![
-            bundled.path().to_owned(),
-            standalone.path().to_owned(),
-        ])
+        vec![bundled.path().to_owned(), standalone.path().to_owned()]
     })
     .unwrap();
     assert_eq!(catalog.preferred().next(), Some((25, standalone.path())));
@@ -384,7 +380,7 @@ fn a_successful_explicit_scan_merges_system_environment_and_completed_managed_pa
     let catalog = discover_with(
         &data,
         false,
-        || Ok(vec![from_environment, incomplete, supplied]),
+        || vec![from_environment, incomplete, supplied],
         || SystemJava::with_environment(Some(from_home), None),
     )
     .unwrap();
@@ -398,37 +394,4 @@ fn a_successful_explicit_scan_merges_system_environment_and_completed_managed_pa
         ]
     );
     assert_eq!(catalog.paths().count(), 4);
-}
-
-#[test]
-fn an_unavailable_worker_never_falls_back_to_scanning_on_startup() {
-    let root = tempfile::tempdir().unwrap();
-    let data = DataDir::isolated(root.path()).unwrap();
-    assert!(matches!(
-        startup(&data),
-        Err(JavaCatalogError::Discovery(error)) if error.contains("unavailable")
-    ));
-    assert!(!data.document(Document::JavaCatalog).exists());
-}
-
-#[test]
-fn a_failed_or_cancelled_scan_never_changes_the_catalog() {
-    let root = tempfile::tempdir().unwrap();
-    let data = DataDir::isolated(root.path()).unwrap();
-    let path = add(&data, &test_runtime(&root.path().join("saved"), 21)).unwrap();
-    set_profile_preference(&data, &lifecycle().events(), "profile", Some(path.path())).unwrap();
-    let document = data.document(Document::JavaCatalog);
-    std::fs::create_dir_all(document.parent().unwrap()).unwrap();
-    let before = std::fs::read(&document).unwrap();
-
-    for error in ["The worker exited.", "Java discovery cancelled."] {
-        let outcome = discover_with(
-            &data,
-            false,
-            || Err(error.into()),
-            || panic!("do not inspect or merge candidates on failure"),
-        );
-        assert!(matches!(outcome, Err(JavaCatalogError::Discovery(message)) if message == error));
-        assert_eq!(std::fs::read(&document).unwrap(), before);
-    }
 }

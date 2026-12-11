@@ -14,7 +14,9 @@ use axlauncher_domain::{
 use axlauncher_modpack::InstallPlan;
 use axlauncher_spi::modrinth::{HashAlgorithm, Version};
 use axlauncher_storage::DataDir;
-use axlauncher_worker::{Cancellation, modrinth::DesktopModrinth};
+use axlauncher_worker::Cancellation;
+
+use crate::desktop::modrinth::DesktopModrinth;
 
 use super::super::ModpackInstallError;
 
@@ -58,7 +60,7 @@ pub(in crate::desktop::modpacks) fn resolve_on_worker(
     if hashes.is_empty() {
         return Ok(BTreeMap::new());
     }
-    crate::desktop::on_worker(async {
+    crate::desktop::on_current_runtime(async {
         tokio::select! {
             biased;
             () = stop.cancelled() => Err(axlauncher_scheduler_backend::SchedulerError::Cancelled.into()),
@@ -79,7 +81,7 @@ async fn query(data: DataDir, hashes: Vec<String>) -> Result<Origins, String> {
     if hashes.is_empty() {
         return Ok(known);
     }
-    let catalog = DesktopModrinth::new(data).map_err(|error| error.to_string())?;
+    let catalog = DesktopModrinth;
     let results = catalog
         .versions_by_hash_batched(HashAlgorithm::Sha1, &hashes)
         .await

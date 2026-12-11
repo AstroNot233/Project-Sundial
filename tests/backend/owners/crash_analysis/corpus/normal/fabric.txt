@@ -1,0 +1,4 @@
+[12:00:00] [main/INFO]: Loading Minecraft 1.21.4 with Fabric Loader 0.16.10
+[12:00:01] [main/INFO]: Loading 42 mods
+[12:00:03] [Render thread/INFO]: OpenGL version 4.6
+[12:00:08] [Render thread/INFO]: Loaded 42 mods

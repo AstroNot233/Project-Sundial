@@ -98,8 +98,6 @@ async fn provider_errors_and_incorrect_matches_leave_lookups_unresolved() {
     for error in [
         CatalogError::Timeout,
         CatalogError::Transport,
-        CatalogError::WorkerUnavailable,
-        CatalogError::WorkerProtocol,
         CatalogError::InvalidRequest,
         CatalogError::InvalidResponse,
         CatalogError::NotFound,

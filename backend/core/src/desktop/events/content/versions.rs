@@ -7,12 +7,12 @@ use std::{
     io,
 };
 
+use crate::desktop::modrinth::DesktopModrinth;
 use axlauncher_content_index::ContentIndex;
 use axlauncher_instance_content::operations::{
     PublishedVersion, VersionPage, VersionQuery, VersionSelection, candidates, published_versions,
 };
 use axlauncher_storage::DataDir;
-use axlauncher_worker::modrinth::DesktopModrinth;
 
 use crate::desktop::curseforge::DesktopCurseForge;
 
@@ -50,12 +50,9 @@ async fn list_versions(
     let selection = read_version_selection(&ContentIndex::new(&data), &instance, &selected)?;
     let platform = selection.platform();
     let modrinth = match platform {
-        Some(Platform::Modrinth) => Some(
-            DesktopModrinth::new(data).map_err(|error| ContentError::Catalog(error.to_string()))?,
-        ),
+        Some(Platform::Modrinth) => Some(DesktopModrinth),
         _ => None,
     };
-    let _lease = modrinth.as_ref().map(DesktopModrinth::hold);
     let port = modrinth.as_ref().map(ModrinthPort);
     candidates(
         port.as_ref(),
@@ -96,26 +93,13 @@ fn read_version_selection(
 }
 
 pub(super) async fn fetch_versions(
-    data: &DataDir,
     versions: &[VersionRef],
 ) -> BTreeMap<VersionRef, Result<PublishedVersion, String>> {
     let references: BTreeSet<_> = versions.iter().cloned().collect();
     let modern = references
         .iter()
         .any(|version| version.platform() == Some(Platform::Modrinth))
-        .then(|| DesktopModrinth::new(data.clone()))
-        .transpose();
-    let client = modern.as_ref().ok().and_then(Option::as_ref);
-    let _lease = client.map(DesktopModrinth::hold);
-    let port = client.map(ModrinthPort);
-    let mut result = published_versions(port.as_ref(), &DesktopCurseForge, &references).await;
-    if let Err(error) = &modern {
-        for (_, value) in result
-            .iter_mut()
-            .filter(|(reference, _)| reference.platform() == Some(Platform::Modrinth))
-        {
-            *value = Err(error.to_string());
-        }
-    }
-    result
+        .then_some(DesktopModrinth);
+    let port = modern.as_ref().map(ModrinthPort);
+    published_versions(port.as_ref(), &DesktopCurseForge, &references).await
 }

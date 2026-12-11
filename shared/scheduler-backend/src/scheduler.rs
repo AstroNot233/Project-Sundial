@@ -6,7 +6,8 @@ use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use axlauncher_scheduler::{
-    CallbackOptions, EventEnvelope, EventId, EventPayload, EventScope, Reply, SchedulerError,
+    CallbackOptions, EventEnvelope, EventId, EventMetadata, EventPayload, EventScope, Reply,
+    SchedulerError,
 };
 use futures::FutureExt;
 use futures::future::BoxFuture;
@@ -92,6 +93,26 @@ impl BackendScheduler {
         }
     }
 
+    /// Admits a commit and keeps its lane until the write and publication finish.
+    ///
+    /// An admitted commit drains even if the caller drops its reply.
+    pub fn commit<T, E>(
+        &self,
+        cause: &EventMetadata,
+        work: impl Future<Output = Result<T, E>> + Send + 'static,
+    ) -> Reply<T, E>
+    where
+        T: Send + 'static,
+        E: From<SchedulerError> + Send + 'static,
+    {
+        let (sender, receiver) = futures::channel::oneshot::channel();
+        let work = async move { send_reply(sender, work.await) };
+        match self.enqueue(cause.scope, cause.id, work) {
+            Ok(()) => Reply::waiting(receiver),
+            Err(error) => Reply::ready(Err(error.into())),
+        }
+    }
+
     /// Admits prepared work into the lane for `scope` and returns admission.
     pub(crate) fn enqueue(
         &self,
@@ -132,21 +153,32 @@ impl BackendScheduler {
     }
 }
 
+/// Runs one read until it finishes or its caller drops the reply.
 async fn run_query<T, E: From<SchedulerError>>(
     options: CallbackOptions,
     read: impl Future<Output = Result<T, E>>,
-    sender: futures::channel::oneshot::Sender<Result<T, E>>,
+    mut sender: futures::channel::oneshot::Sender<Result<T, E>>,
 ) {
-    let result = AssertUnwindSafe(tokio::time::timeout(options.timeout, read))
-        .catch_unwind()
-        .await;
+    let read = AssertUnwindSafe(tokio::time::timeout(options.timeout, read)).catch_unwind();
+    let result = tokio::select! {
+        biased;
+        () = sender.cancellation() => {
+            tracing::debug!("scheduler query stopped after its receiver was dropped");
+            return;
+        }
+        result = read => result,
+    };
     let result = match result {
         Ok(Ok(reply)) => reply,
         Ok(Err(_elapsed)) => Err(SchedulerError::TimedOut(options.id).into()),
         Err(_) => Err(SchedulerError::Panicked(options.id).into()),
     };
+    send_reply(sender, result);
+}
+
+fn send_reply<T>(sender: futures::channel::oneshot::Sender<T>, result: T) {
     if sender.send(result).is_err() {
-        tracing::debug!("scheduler query receiver was dropped");
+        tracing::debug!("scheduler reply receiver was dropped");
     }
 }
 

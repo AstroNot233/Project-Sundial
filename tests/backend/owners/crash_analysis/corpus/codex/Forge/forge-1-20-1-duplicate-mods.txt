@@ -1,0 +1,4 @@
+[12:00:00] [main/ERROR] [net.minecraftforge.fml.loading.UniqueModListBuilder/LOADING]: Found duplicate mods:
+	Mod ID: 'examplemod' from mod files: examplemod-1.0.jar, examplemod-2.0.jar
+[12:00:01] [main/ERROR] [net.minecraftforge.fml.loading.moddiscovery.ModDiscoverer/SCAN]: Failed to build unique mod list after mod discovery.
+net.minecraftforge.fml.loading.EarlyLoadingException: Duplicate mods found

@@ -1,0 +1,4 @@
+[12:00:00] [main/INFO] [ModLauncher/CORE]: ModLauncher running: args [--launchTarget, forgeclient]
+[12:00:02] [main/INFO] [Forge/LOADING]: Forge mod loading complete
+[12:00:06] [Render thread/INFO] [Minecraft/]: OpenGL version 4.6
+[12:00:09] [Render thread/INFO] [Minecraft/]: Reloading resource packs

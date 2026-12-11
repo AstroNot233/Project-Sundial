@@ -38,9 +38,13 @@ pub const INSTALL_CANCELLED: &str = "install.cancelled";
 pub const INSTALL_DURATION: &str = "install.duration";
 
 pub const LAUNCH_STARTED: &str = "launch.started";
+pub const LAUNCH_STOPPED: &str = "launch.stopped";
+pub const LAUNCH_STARTUP_FAILED: &str = "launch.startup_failed";
+pub const LAUNCH_CRASHED: &str = "launch.crashed";
 pub const LAUNCH_EXITED: &str = "launch.exited";
 pub const LAUNCH_FAILED: &str = "launch.failed";
 pub const LAUNCH_CANCELLED: &str = "launch.cancelled";
+pub const LAUNCH_READY_DURATION: &str = "launch.ready_duration";
 pub const LAUNCH_DURATION: &str = "launch.duration";
 
 pub const ACCOUNT_REQUESTS: &str = "account.requests";
@@ -48,6 +52,8 @@ pub const ACCOUNT_COMMITS: &str = "account.commits";
 pub const ACCOUNT_FAILURES: &str = "account.failures";
 
 pub const INSTANCE_COMMITS: &str = "instance.commits";
+/// Committed changes whose event did not reach every subscriber.
+pub const EVENT_DELIVERY_GAPS: &str = "event.delivery_gaps";
 pub const INSTANCE_FAILURES: &str = "instance.failures";
 
 pub const STORAGE_COMMITS: &str = "storage.commits";
@@ -69,7 +75,6 @@ pub const DOWNLOAD_RETRIES: &str = "download.retries";
 pub const DOWNLOAD_DURATION: &str = "download.duration";
 
 pub const JAVA_DISCOVERY_RUNS: &str = "java.discovery.runs";
-pub const JAVA_DISCOVERY_FAILURES: &str = "java.discovery.failures";
 pub const JAVA_DISCOVERY_CANDIDATES: &str = "java.discovery.candidates";
 pub const JAVA_DISCOVERY_DURATION: &str = "java.discovery.duration";
 pub const JAVA_PROVISIONED: &str = "java.provisioned";

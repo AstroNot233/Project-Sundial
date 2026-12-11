@@ -60,6 +60,25 @@ impl Cache {
             && self.written_at.saturating_sub(stamp.mtime_ns) < RACY_WINDOW_NS
     }
 
+    /// Moves one row to a renamed path, keeping its stamp and hash.
+    ///
+    /// A rename keeps size and modification time, so the row still describes
+    /// the file. Keeping the original write time keeps racy rows racy.
+    /// The caller holds the profile writer lock and checks the instance identity.
+    pub fn save_renamed(
+        &self,
+        path: &Path,
+        from: &ContentPath,
+        to: ContentPath,
+    ) -> io::Result<bool> {
+        let mut rows = self.rows.clone();
+        let Some(row) = rows.remove(from) else {
+            return Ok(false);
+        };
+        rows.insert(to, row);
+        self.save(path, &rows, self.written_at, false)
+    }
+
     /// An unchanged inventory needs a write only after a racy hash was verified.
     /// The caller holds the profile writer lock and checks the instance identity.
     pub fn save(

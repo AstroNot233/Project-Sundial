@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use axlauncher_domain::pack::{PackLink, PackLock};
-use axlauncher_minecraft_instances::StagedInstance;
+use axlauncher_minecraft_instances::{StagedInstance, check_writable_tree};
 use axlauncher_state::MinecraftRoot;
-use axlauncher_storage::{GameDir, GameLayout, ManagedFile};
+use axlauncher_storage::{GameAccess, GameDir, GameLayout, ManagedFile};
 
 use crate::desktop::instance_model::{InstanceKey, InstanceRoot};
 use crate::desktop::instances::{
@@ -244,6 +244,21 @@ impl NativeStage {
 }
 
 impl InstallRequest {
+    /// Restores files in the instance's registered root from its installed version.
+    pub fn repair_minecraft(
+        self,
+        instance: &Instance,
+        report: impl FnMut(Progress),
+    ) -> Result<(), String> {
+        let setup = repair_command(&self.data, self.target.1.as_deref(), instance);
+        self.with_instance(Some(instance.id())).run(
+            InstallPurpose::Repair,
+            report,
+            |command| setup.map(|(job, lock)| command.with_minecraft(job, lock)),
+            |result, stages| result.and_then(|_| finish_without_publish(stages)),
+        )
+    }
+
     /// Installs and publishes a named version in a registered root.
     pub fn install_minecraft(
         self,
@@ -258,7 +273,7 @@ impl InstallRequest {
         self.install_stage(staged, report)
     }
 
-    fn reject_new_instance(mut self, error: String) -> Result<PathBuf, String> {
+    pub(super) fn reject_new_instance(mut self, error: String) -> Result<PathBuf, String> {
         if let Some(terminal) = self.terminal.take() {
             Observation::new(
                 &self.events,
@@ -266,7 +281,7 @@ impl InstallRequest {
                 terminal,
                 InstallPurpose::NewInstance,
                 self.instance,
-                self.retry,
+                false,
             )
             .finish(InstallOutcome::Failed, None, Some(error.clone()));
         }
@@ -307,6 +322,36 @@ impl InstallRequest {
             },
         )
     }
+}
+
+fn repair_command(
+    data: &DataDir,
+    target: Option<&str>,
+    instance: &Instance,
+) -> Result<(worker::MinecraftInstall, Arc<[File]>), String> {
+    if target != Some(instance.name()) {
+        return Err("The repair request does not match this Minecraft instance.".into());
+    }
+    let location = instance.location();
+    let root = location
+        .registered_root()
+        .ok_or("A Minecraft instance is required.")?;
+    let tree = location.tree();
+    require_registration(data, root)?;
+    check_writable_tree(tree).map_err(|error| error.to_string())?;
+    let folder = instance.name();
+    let directory = location.working_directory();
+    let lock = |access| {
+        tree.lock(access)
+            .map_err(|error| format!("Cannot reserve this Minecraft instance for repair: {error}"))
+    };
+    let locks = Arc::new([
+        lock(GameAccess::Install)?,
+        lock(GameAccess::EditVersion(folder))?,
+        lock(GameAccess::EditContent(directory))?,
+    ]);
+    let job = worker::MinecraftInstall::repair(tree, folder.to_owned(), directory.to_path_buf());
+    Ok((job, locks))
 }
 
 fn require_registration(data: &DataDir, root: &MinecraftRoot) -> Result<(), String> {

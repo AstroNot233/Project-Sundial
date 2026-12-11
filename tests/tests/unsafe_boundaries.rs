@@ -5,32 +5,10 @@ use syn::visit::{self, Visit};
 use syn::{Attribute, Safety, Signature};
 
 const NATIVE: &str = "backend/workers/host/src/native.rs";
-const EXPORTS: &[(&str, &str)] = &[
-    (
-        "backend/workers/accounts/src/worker.rs",
-        "axlauncher_accounts_v1",
-    ),
-    (
-        "backend/workers/download/src/worker.rs",
-        "axlauncher_downloads_v1",
-    ),
-    (
-        "backend/workers/java_discovery/src/worker.rs",
-        "axlauncher_java_discovery_v1",
-    ),
-    (
-        "backend/workers/instance_settings/src/worker.rs",
-        "axlauncher_instance_settings_v1",
-    ),
-    (
-        "backend/workers/installation/src/worker.rs",
-        "axlauncher_install_v1",
-    ),
-    (
-        "backend/workers/modrinth/src/worker.rs",
-        "axlauncher_modrinth_v1",
-    ),
-];
+const EXPORTS: &[(&str, &str)] = &[(
+    "backend/workers/accounts/src/worker.rs",
+    "axlauncher_accounts_v1",
+)];
 
 #[test]
 fn unsafe_is_local_to_the_embedded_library_boundary() {
@@ -107,11 +85,17 @@ impl Boundary<'_> {
         matches!(
             (self.file, self.function.as_deref()),
             (
-                "backend/workers/host/src/process/unix.rs",
-                Some("leader_exited" | "terminate_group" | "group_empty")
+                "backend/owners/launch/src/process/contained/windows.rs",
+                Some("new" | "attach" | "terminate" | "is_empty")
             ) | (
-                "backend/workers/host/src/process/windows.rs",
-                Some("new" | "attach" | "terminate" | "empty")
+                "backend/owners/launch/src/process/tree/windows.rs",
+                Some("new" | "attach" | "terminate" | "process_ids")
+            ) | (
+                "backend/owners/game_window/src/windows.rs",
+                Some("visible_windows" | "collect" | "describe" | "request_close")
+            ) | (
+                "backend/owners/game_window/src/macos.rs",
+                Some("visible_windows")
             )
         )
     }

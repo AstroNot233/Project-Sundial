@@ -16,7 +16,7 @@ fn a_preview_only_plans_mods_in_a_mixed_content_instance() {
     let _hold = content.hold_upgrade_source(&instance).unwrap();
 
     let (mods, _) =
-        crate::desktop::on_worker(content.plan_upgrade_mods(&instance, &Game::new("1.21.1")))
+        crate::desktop::on_test_runtime(content.plan_upgrade_mods(&instance, &Game::new("1.21.1")))
             .unwrap()
             .unwrap();
     assert_eq!(mods.len(), 1);

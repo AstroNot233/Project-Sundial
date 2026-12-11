@@ -22,24 +22,17 @@ pub mod debug;
 
 /// Total received bytes for the Downloads page's throughput sample.
 pub fn bytes_received() -> u64 {
-    axlauncher_worker::downloads::stats().bytes_received
+    super::download_transport::stats().bytes_received
 }
 
-pub(super) fn minecraft(
-    data: &axlauncher_storage::DataDir,
-    options: &DownloadOptions,
-) -> axlauncher_worker::downloads::Downloads {
-    axlauncher_worker::downloads::Downloads::new(
-        data.clone(),
-        axlauncher_worker::downloads::Route::Mirrors(options.mirrors()),
-    )
+pub(super) fn minecraft(options: &DownloadOptions) -> super::download_transport::Downloads {
+    super::download_transport::Downloads::new(super::download_transport::Route::Mirrors(
+        options.mirrors(),
+    ))
 }
 
-pub(super) fn untracked(
-    data: &axlauncher_storage::DataDir,
-    options: &DownloadOptions,
-) -> impl axlauncher_download_spi::FileDownloader {
-    minecraft(data, options)
+pub(super) fn untracked(options: &DownloadOptions) -> impl axlauncher_download_spi::FileDownloader {
+    minecraft(options)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -53,6 +46,7 @@ impl std::fmt::Display for TaskId {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InstallPurpose {
+    JavaRuntime,
     Profile,
     NewInstance,
     Repair,
@@ -207,14 +201,14 @@ impl TaskSnapshot {
 pub struct StageSnapshot {
     kind: StageKind,
     state: StageState,
-    counts: axlauncher_worker::downloads::ProgressSnapshot,
+    counts: super::download_progress::ProgressSnapshot,
 }
 
 impl StageSnapshot {
     pub(super) const fn new(
         kind: StageKind,
         state: StageState,
-        counts: axlauncher_worker::downloads::ProgressSnapshot,
+        counts: super::download_progress::ProgressSnapshot,
     ) -> Self {
         Self {
             kind,

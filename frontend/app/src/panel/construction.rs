@@ -18,6 +18,9 @@ impl RootView {
             modpacks,
             content,
         } = startup;
+        cx.set_global(super::instances::crash_dialog::LogShareRuntime(
+            events.runtime(),
+        ));
         let ui = ui_scheduler(cx);
         let workspace_input = Self::new_workspace_input(loaded.settings.as_ref(), window, cx);
         let player_input = cx.new(|cx| InputState::new(window, cx).placeholder(DEFAULT_PLAYER));
@@ -105,13 +108,13 @@ impl RootView {
             #[cfg(feature = "dev-tools")]
             inspection: instances::launch::Inspection::default(),
             memory_edits: memory_edits::MemoryEdits::default(),
-            installations: HashMap::new(),
             launches: HashMap::new(),
+            crash_reports: HashMap::new(),
             environment_feedback: environment::EnvironmentFeedback::default(),
             language_picker: Self::new_language_picker(window, cx),
             activity: activity::ActivityLog::new(),
             account_events: PanelSubscriptions::default(),
-            install_watchers: HashMap::new(),
+            launch_controls: HashMap::new(),
             launch_watchers: HashMap::new(),
         }
     }

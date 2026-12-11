@@ -13,7 +13,7 @@ use axlauncher_core::desktop::settings::{MaximumHeap, SettingsSnapshot};
 use axlauncher_core::desktop::{
     instance_model::{Instance, InstanceId, InstanceRoot},
     instance_settings::{InstanceHeap, InstanceTarget, submit_heap},
-    instances::DesktopInstances,
+    instances::{DesktopInstances, InstanceSelection},
     launching::LaunchJob,
 };
 use axlauncher_ui::prelude::*;
@@ -31,7 +31,9 @@ use super::{
 };
 
 mod actions;
+pub(super) mod crash_dialog;
 mod discovery;
+mod launch_session;
 pub(super) use discovery::InstancesState;
 mod changes;
 mod content;
@@ -49,7 +51,7 @@ pub(super) use library::LibraryView;
 mod rename;
 mod upgrade;
 
-use instance_row::RowAction;
+pub(super) use instance_row::RowAction;
 
 #[derive(Clone)]
 struct InstanceMemoryEdit {
@@ -62,7 +64,6 @@ pub(super) type InstanceBindings = HashMap<EventScope, changes::InstanceSubscrip
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum InstanceOperation {
-    Install,
     Delete,
     Rename,
     Isolation,
@@ -92,7 +93,34 @@ impl InstanceOperations {
 mod tests;
 
 impl RootView {
-    fn java_write_pending(&self, instance: &Instance, cx: &Context<'_, Self>) -> bool {
+    pub(in crate::panel) fn check_instance_directories(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(paths) = self.paths.clone() else {
+            return;
+        };
+        if !self.instances.checking_directories() {
+            self.invalidate_missed_roots(&paths);
+        }
+        self.instances
+            .begin_directory_check(|check| Self::read_directories(&self.events, paths, check, cx));
+    }
+
+    fn record_instance_scans(
+        &mut self,
+        scans: impl IntoIterator<Item = (InstanceRoot, Option<std::num::NonZeroU64>)>,
+    ) {
+        let Some(paths) = &self.paths else {
+            return;
+        };
+        let bindings = &mut self.instance_subscriptions;
+        for (root, version) in scans {
+            let scope = root.scope(paths, &self.events);
+            bindings
+                .entry(scope)
+                .and_modify(|binding| binding.record_scan(version));
+        }
+    }
+
+    pub(super) fn java_write_pending(&self, instance: &Instance, cx: &Context<'_, Self>) -> bool {
         self.java
             .read(cx)
             .write_pending(&super::java::preference_owner(instance))
@@ -128,7 +156,8 @@ impl RootView {
         };
         let selected = self.instances.selected();
         let root = self.selected_root();
-        let Some(event) = root.prepare_selection(
+        let Some(event) = InstanceSelection::prepare(
+            &root,
             paths,
             &self.events,
             previous,
@@ -140,17 +169,6 @@ impl RootView {
         };
         event.applied();
         Ok(true)
-    }
-
-    fn instance_folder_is_busy(&self, directory: &Path) -> bool {
-        self.instance_operations
-            .is(directory, InstanceOperation::Delete)
-            || self
-                .instance_operations
-                .is(directory, InstanceOperation::Rename)
-            || self
-                .instance_operations
-                .is(directory, InstanceOperation::Isolation)
     }
 
     pub(crate) fn select_instance(&mut self, directory: PathBuf, cx: &mut Context<'_, Self>) {
@@ -165,7 +183,8 @@ impl RootView {
         let scope = root.scope(paths, &self.events);
         let revision = root.state_version(paths, &self.events);
         let previous = self.selected_instance_id().filter(|id| *id != target.id());
-        let event = match root.prepare_selection(
+        let event = match InstanceSelection::prepare(
+            &root,
             paths,
             &self.events,
             previous,
@@ -191,7 +210,11 @@ impl RootView {
         cx.notify();
     }
 
-    pub(super) fn launch_job(&self, entry: &Instance, player_name: String) -> Option<LaunchJob> {
+    pub(in crate::panel) fn launch_job(
+        &self,
+        entry: &Instance,
+        player_name: String,
+    ) -> Option<LaunchJob> {
         LaunchJob::for_data_root(
             self.paths.as_ref()?,
             entry,
@@ -366,35 +389,5 @@ impl RootView {
                     .child(self.render_library(cx)),
             )
             .into_any_element()
-    }
-
-    fn row_listener(
-        directory: PathBuf,
-        cx: &Context<'_, Self>,
-    ) -> impl Fn(RowAction, &mut App) + Clone + 'static {
-        let view = cx.weak_entity();
-        move |action, cx| Self::dispatch_row_action(&view, &directory, action, cx)
-    }
-
-    fn dispatch_row_action(
-        view: &WeakEntity<Self>,
-        directory: &Path,
-        action: RowAction,
-        cx: &mut App,
-    ) {
-        let _ = view.update(cx, |view, cx| view.handle_row_action(directory, action, cx));
-    }
-
-    fn handle_row_action(
-        &mut self,
-        directory: &Path,
-        action: RowAction,
-        cx: &mut Context<'_, Self>,
-    ) {
-        match action {
-            RowAction::Select => self.select_instance(directory.to_path_buf(), cx),
-            RowAction::Launch => self.launch(directory, cx),
-            RowAction::Install => self.install_profile(directory, cx),
-        }
     }
 }

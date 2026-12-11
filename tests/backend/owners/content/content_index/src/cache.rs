@@ -105,6 +105,32 @@ fn unchanged_rows_leave_the_written_time_untouched() {
 }
 
 #[test]
+fn a_renamed_row_keeps_its_stamp_hash_and_write_time() {
+    let instance = tempfile::tempdir().unwrap();
+    let path = ManagedFile::InstanceContentCache.path(instance.path());
+    let rows = decode(
+        format!(
+            "axlcache	1	7
+mods/a.jar	3	4	{HASH}
+"
+        )
+        .as_bytes(),
+    )
+    .unwrap();
+    assert!(rows.save(&path, &rows.rows, 7, true).unwrap());
+    let cache = Cache::read(&path).unwrap();
+    let from = ContentPath::new("mods/a.jar".into()).unwrap();
+    let to = ContentPath::new("mods/a.jar.disabled".into()).unwrap();
+    assert!(cache.save_renamed(&path, &from, to.clone()).unwrap());
+    let renamed = Cache::read(&path).unwrap();
+    assert_eq!(renamed.written_at, 7);
+    assert!(renamed.get(&from).is_none());
+    assert_eq!(renamed.get(&to), cache.get(&from));
+    let missing = ContentPath::new("mods/missing.jar".into()).unwrap();
+    assert!(!renamed.save_renamed(&path, &missing, from).unwrap());
+}
+
+#[test]
 fn nanoseconds_are_signed_and_preserve_subsecond_precision() {
     let duration = Duration::new(3, 100);
     assert_eq!(unix_nanos(UNIX_EPOCH + duration), Some(3_000_000_100));

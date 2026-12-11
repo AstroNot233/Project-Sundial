@@ -60,6 +60,10 @@ pub(super) fn identify(
     let own_jar = version.jar.clone().unwrap_or_else(|| folder.to_owned());
     let own_loader = identify_loader(&version);
     let own_optifine = version.uses_optifine();
+    let declared_parent = version
+        .inherits_from
+        .clone()
+        .filter(|id| axlauncher_domain::is_version_id(id));
     let (ancestor, jar, loader, optifine, issue) =
         match chain::resolve_for_folder(game, folder, version) {
             Ok((resolved, ancestor)) => {
@@ -76,6 +80,7 @@ pub(super) fn identify(
         };
     let (loader, encoded_base) = loader;
     let minecraft = ancestor
+        .or(declared_parent.filter(|parent| missing_parent(game, parent, issue.as_ref())))
         .or_else(|| client_version(game, folder))
         .or_else(|| JarReader.game_id(&game.version_path(&jar, VersionPath::ClientJar)))
         .or(encoded_base);
@@ -87,6 +92,12 @@ pub(super) fn identify(
         },
         issue,
     )
+}
+
+fn missing_parent(game: &GameDir, parent: &str, issue: Option<&ChainError>) -> bool {
+    matches!(issue, Some(ChainError::Document { source: version::VersionError::Read { path, source } })
+        if source.kind() == std::io::ErrorKind::NotFound
+            && *path == game.version_path(parent, VersionPath::Document))
 }
 
 fn client_version(game: &GameDir, folder: &str) -> Option<String> {

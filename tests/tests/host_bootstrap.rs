@@ -10,14 +10,7 @@ const HOST_ENTRY: &str = include_str!("../../host/entry/src/lib.rs");
 const CORE_BOOTSTRAP: &str = include_str!("../../backend/core/src/bootstrap.rs");
 const HOST_BOOTSTRAP: &str = include_str!("../../backend/core/src/host_bootstrap.rs");
 
-const WORKER_VARIABLES: [&str; 6] = [
-    "AXLAUNCHER_DOWNLOAD_IMAGE",
-    "AXLAUNCHER_ACCOUNT_IMAGE",
-    "AXLAUNCHER_JAVA_DISCOVERY_IMAGE",
-    "AXLAUNCHER_INSTANCE_SETTINGS_IMAGE",
-    "AXLAUNCHER_INSTALL_IMAGE",
-    "AXLAUNCHER_MODRINTH_IMAGE",
-];
+const WORKER_VARIABLES: [&str; 1] = ["AXLAUNCHER_ACCOUNT_IMAGE"];
 
 const PLATFORM_MAINS: [(&str, &str); 3] = [
     ("windows", include_str!("../../host/windows/src/main.rs")),

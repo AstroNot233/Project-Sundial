@@ -18,6 +18,8 @@ let
       ../shared/i18n/locales
       # The names index build script embeds the schema and seed data.
       ../backend/owners/content/content_names/data
+      # Crash analysis embeds its diagnosis rules with include_str!.
+      ../backend/owners/crash_analysis/rules/common.toml
       (lib.fileset.fileFilter (file: file.name == "Cargo.toml") ../.)
       (lib.fileset.fileFilter (file: file.hasExt "rs") ../.)
     ];
@@ -43,7 +45,7 @@ let
   '';
 in
 {
-  inherit src smokeWorker;
+  inherit src;
 
   version = manifest.workspace.package.version;
 
@@ -73,41 +75,16 @@ in
     ''
       runHook preBuild
 
-      cargo rustc --locked --offline --release -p axlauncher_download_engine \
-        --lib --crate-type cdylib --features worker
       cargo rustc --locked --offline --release -p axlauncher_accounts \
-        --lib --crate-type cdylib
-      cargo rustc --locked --offline --release -p axlauncher_java_discovery \
-        --lib --crate-type cdylib
-      cargo rustc --locked --offline --release -p axlauncher_instance_settings \
-        --lib --crate-type cdylib
-      cargo rustc --locked --offline --release -p axlauncher_install_runtime \
-        --lib --crate-type cdylib
-      cargo rustc --locked --offline --release -p axlauncher_modrinth \
         --lib --crate-type cdylib
 
       ${lib.optionalString patchImages ''
-        patchelf --set-rpath "" target/release/libaxlauncher_download_engine.so
         patchelf --set-rpath "" target/release/libaxlauncher_accounts.so
-        patchelf --set-rpath "" target/release/libaxlauncher_java_discovery.so
-        patchelf --set-rpath "" target/release/libaxlauncher_instance_settings.so
-        patchelf --set-rpath "" target/release/libaxlauncher_modrinth.so
       ''}
-      patchelf --set-rpath "" target/release/libaxlauncher_install_runtime.so
 
-      cp "$PWD/target/release/libaxlauncher_download_engine.so" "$PWD/libdownload.so"
       cp "$PWD/target/release/libaxlauncher_accounts.so" "$PWD/libaccounts.so"
-      cp "$PWD/target/release/libaxlauncher_java_discovery.so" "$PWD/libjava-discovery.so"
-      cp "$PWD/target/release/libaxlauncher_instance_settings.so" "$PWD/libinstance-settings.so"
-      cp "$PWD/target/release/libaxlauncher_install_runtime.so" "$PWD/libinstall.so"
-      cp "$PWD/target/release/libaxlauncher_modrinth.so" "$PWD/libmodrinth.so"
 
-      export AXLAUNCHER_DOWNLOAD_IMAGE="$PWD/libdownload.so"
       export AXLAUNCHER_ACCOUNT_IMAGE="$PWD/libaccounts.so"
-      export AXLAUNCHER_JAVA_DISCOVERY_IMAGE="$PWD/libjava-discovery.so"
-      export AXLAUNCHER_INSTANCE_SETTINGS_IMAGE="$PWD/libinstance-settings.so"
-      export AXLAUNCHER_INSTALL_IMAGE="$PWD/libinstall.so"
-      export AXLAUNCHER_MODRINTH_IMAGE="$PWD/libmodrinth.so"
 
       # include_bytes! does not fingerprint the image contents, so a cached
       # platform binary can retain an older worker image. Invalidate the
@@ -118,8 +95,7 @@ in
 
       ${lib.optionalString smoke ''
         ${smokeWorker}
-        smoke_worker "$PWD/target/release/axlauncher" install "$PWD/libinstall.so"
-        smoke_worker "$PWD/target/release/axlauncher" modrinth "$PWD/libmodrinth.so"
+        smoke_worker "$PWD/target/release/axlauncher" accounts "$PWD/libaccounts.so"
       ''}
 
       runHook postBuild

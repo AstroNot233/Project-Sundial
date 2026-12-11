@@ -4,31 +4,29 @@
 //! Desktop launch orchestration across profiles, authentication and local files.
 
 use std::path::Path;
-use std::sync::{
-    Arc, OnceLock,
-    atomic::{AtomicBool, Ordering},
-};
-use std::time::Instant;
 
 use axlauncher_event::{EventId, EventScope, ReserveError};
-use axlauncher_install::{loader, vanilla};
 use axlauncher_launch::{
-    FlowError, GameLanguage, HeapPolicy, LaunchCommand, LaunchRequest, SystemJava, Target,
+    FlowError, GameLanguage, HeapPolicy, LaunchCommand, LaunchRequest, SystemJava,
     flow::{self, VersionInspection},
     plan::Session,
 };
 use axlauncher_observability::operation_span;
 use axlauncher_state::{javas, profile::count_enabled_mods};
-use axlauncher_storage::{DataDir, GameAccess};
+use axlauncher_storage::DataDir;
 
 use super::{
     content::DirectoryHold,
+    data::DataRoot,
     events::DesktopEvents,
     instance_model::Instance,
-    java, on_worker,
+    java,
     settings::{DownloadOptions, SettingsSnapshot},
 };
 
+pub mod diagnostics;
+mod installation;
+pub mod log_share;
 mod observe;
 mod player;
 mod preflight;
@@ -37,6 +35,8 @@ mod processor_check;
 use player::resolve_session;
 use preflight::{heap_policy, preferred_game_language};
 
+pub use axlauncher_spi::game::{CrashKind, ExitStatusFacts, GameTermination, StartupFailure};
+pub use installation::LaunchControl;
 pub use observe::{LaunchEvent, LaunchFailureKind, LaunchOutcome, LaunchState, LaunchTerminal};
 pub use player::Player;
 #[cfg(feature = "dev-tools")]
@@ -55,22 +55,10 @@ pub enum LaunchFailure {
     NeedsInstall(String),
     JavaRequired(u32),
     Failed(String),
+    StartupFailed(StartupFailure),
+    Crashed(CrashKind),
     Admission(ReserveError),
     Canceled,
-}
-
-/// Prevents a launch that has not started its child process yet.
-#[derive(Clone, Default)]
-pub struct LaunchCancellation(Arc<AtomicBool>);
-
-impl LaunchCancellation {
-    pub fn cancel(&self) {
-        self.0.store(true, Ordering::Release);
-    }
-
-    pub fn is_cancelled(&self) -> bool {
-        self.0.load(Ordering::Acquire)
-    }
 }
 
 /// The same profile and version selection for preview, inspection and launch.
@@ -80,6 +68,8 @@ pub struct LaunchJob {
     data: DataDir,
     vanilla: bool,
     processors: Option<processor_check::ProcessorCheck>,
+    instance: Instance,
+    unresolved_version: bool,
 }
 
 enum JavaPreference {
@@ -88,6 +78,24 @@ enum JavaPreference {
 }
 
 impl LaunchJob {
+    pub fn for_data_root(
+        data: &DataRoot,
+        instance: &Instance,
+        player_name: String,
+        settings: Option<&SettingsSnapshot>,
+    ) -> Option<Self> {
+        Self::for_instance(&data.0, instance, player_name, settings)
+    }
+
+    fn mark_attempt(&mut self, attempt: uuid::Uuid) {
+        self.request.game_marker = Some(axlauncher_storage::GameMarker::new(&self.data, attempt));
+    }
+
+    fn hold_workspace(&self) -> Result<Option<std::fs::File>, LaunchFailure> {
+        super::workspace_relocation::lock_active_workspace(&self.data)
+            .map_err(LaunchFailure::Failed)
+    }
+
     pub fn for_instance(
         data: &DataDir,
         instance: &Instance,
@@ -95,7 +103,7 @@ impl LaunchJob {
         settings: Option<&SettingsSnapshot>,
     ) -> Option<Self> {
         let game = instance.game()?;
-        let version = game.version()?;
+        let version = game.version().or_else(|| game.base())?;
         let language = preferred_game_language(settings);
         let location = instance.location();
         let minecraft_root = location
@@ -113,6 +121,7 @@ impl LaunchJob {
             .unwrap_or_default();
         Some(Self {
             request: LaunchRequest {
+                game_marker: None,
                 game_root: location.tree().clone(),
                 instance_directory: location.working_directory().to_path_buf(),
                 version_id: version.to_owned(),
@@ -125,46 +134,20 @@ impl LaunchJob {
             data: data.clone(),
             vanilla,
             processors: minecraft_root.and_then(|_| processor_check::ProcessorCheck::new(&game)),
+            instance: instance.clone(),
+            unresolved_version: game.version().is_none(),
         })
     }
 
     pub fn game_root(&self) -> &Path {
         self.request.game_root.root()
     }
-
     pub fn instance_directory(&self) -> &Path {
         &self.request.instance_directory
     }
 
     pub fn version_id(&self) -> &str {
         &self.request.version_id
-    }
-
-    fn lock_version(&self) -> Result<Option<[std::fs::File; 2]>, LaunchFailure> {
-        if !matches!(self.preference, JavaPreference::Minecraft(_)) {
-            return Ok(None);
-        }
-        axlauncher_minecraft_instances::check_writable_tree(&self.request.game_root)
-            .map_err(|error| LaunchFailure::Failed(error.to_string()))?;
-        let game = &self.request.game_root;
-        let lock = |access| game.lock(access).map_err(version_lock_error);
-        Ok(Some([
-            lock(GameAccess::PlayVersion(self.version_id()))?,
-            lock(GameAccess::PlayContent(self.instance_directory()))?,
-        ]))
-    }
-
-    fn record_playtime(&self, started: &OnceLock<Instant>) {
-        if matches!(self.preference, JavaPreference::Minecraft(_))
-            && let Some(started) = started.get()
-            && let Err(error) = axlauncher_minecraft_instances::record_playtime(
-                &self.request.game_root,
-                self.version_id(),
-                started.elapsed(),
-            )
-        {
-            tracing::warn!(%error, "could not record Minecraft playtime");
-        }
     }
 
     pub fn inspect(&self) -> Result<VersionInspection, FlowError> {
@@ -202,52 +185,38 @@ impl LaunchJob {
             .map(Path::to_path_buf);
         Ok((java::provider(&self.data, &saved), request))
     }
-
-    /// Reserves the attempt identity before the view subscribes to its events.
-    pub fn begin(self, events: &DesktopEvents) -> Result<LaunchAttempt, ReserveError> {
-        let scope = EventScope::Launch(uuid::Uuid::new_v4());
-        let (terminal, running) = events.reserve_launch(self.instance_directory())?;
-        Ok(LaunchAttempt {
-            job: self,
-            observation: Some(observe::Observation::new(events, scope, terminal)),
-            cancellation: LaunchCancellation::default(),
-            _running: running,
-        })
-    }
-
-    fn check_files(&self) -> Result<(), LaunchFailure> {
-        let game = &self.request.game_root;
-        let version = self.version_id();
-        let target = Target::host();
-        let checked = if self.vanilla {
-            vanilla::check_files(game, version, &target)
-        } else {
-            loader::check_instance_files(game, self.instance_directory(), version, &target)
-        };
-        checked
-            .and_then(|()| match &self.processors {
-                Some(processors) => processors.verify(game, version),
-                None => Ok(()),
-            })
-            .map_err(|error| {
-                LaunchFailure::NeedsInstall(format!("Install game files to continue. {error}"))
-            })
-    }
-}
-
-fn version_lock_error(error: axlauncher_storage::LockError) -> LaunchFailure {
-    LaunchFailure::Failed(format!("Cannot reserve this Minecraft version: {error}"))
 }
 
 /// A reserved launch whose scope and terminal identity are known before it starts.
 pub struct LaunchAttempt {
     job: LaunchJob,
     observation: Option<observe::Observation>,
-    cancellation: LaunchCancellation,
+    control: LaunchControl,
+    events: DesktopEvents,
     _running: DirectoryHold,
+    _shared: Option<DirectoryHold>,
 }
 
 impl LaunchAttempt {
+    /// Reserves the attempt identity before the view subscribes to its events.
+    pub fn begin(mut job: LaunchJob, events: &DesktopEvents) -> Result<Self, ReserveError> {
+        let attempt = uuid::Uuid::new_v4();
+        job.mark_attempt(attempt);
+        let scope = EventScope::Launch(attempt);
+        let (terminal, running) = events.reserve_launch(job.instance_directory())?;
+        let shared = (job.instance_directory() != job.instance_folder())
+            .then(|| events.hold_launch_directory(job.instance_folder()))
+            .transpose()?;
+        Ok(Self {
+            job,
+            observation: Some(observe::Observation::new(events, scope, terminal)),
+            control: LaunchControl::default(),
+            events: events.clone(),
+            _running: running,
+            _shared: shared,
+        })
+    }
+
     pub fn scope(&self) -> EventScope {
         self.observation
             .as_ref()
@@ -262,13 +231,8 @@ impl LaunchAttempt {
             .terminal_id()
     }
 
-    pub fn with_cancellation(mut self, cancellation: LaunchCancellation) -> Self {
-        self.cancellation = cancellation;
-        self
-    }
-
-    pub fn game_root(&self) -> &Path {
-        self.job.game_root()
+    pub fn control(&self) -> LaunchControl {
+        self.control.clone()
     }
 
     pub fn instance_directory(&self) -> &Path {
@@ -286,11 +250,11 @@ impl LaunchAttempt {
             .expect("live launch attempt")
             .trace();
         let span = operation_span("launch", trace);
-        on_worker(tracing::Instrument::instrument(
+        let runtime = self.events.runtime();
+        runtime.block_on(tracing::Instrument::instrument(
             self.execute(player, options),
             span,
         ))
-        .map_err(|error| LaunchFailure::Failed(error.to_string()))?
     }
 
     async fn execute(
@@ -298,56 +262,51 @@ impl LaunchAttempt {
         player: Player,
         options: DownloadOptions,
     ) -> Result<(), LaunchFailure> {
-        if self.cancellation.is_cancelled() {
+        if self.control.is_requested() {
             self.finish_after_dispatch(observe::LaunchOutcome::Canceled, None)
                 .await;
             return Err(LaunchFailure::Canceled);
         }
-        let session = match resolve_session(player, options).await {
+        let session = match resolve_session(player, options.clone()).await {
             Ok(session) => session,
             Err(failure) => return self.fail(failure).await,
         };
-        if self.cancellation.is_cancelled() {
+        if self.control.is_requested() {
             self.finish_after_dispatch(observe::LaunchOutcome::Canceled, None)
                 .await;
             return Err(LaunchFailure::Canceled);
         }
-        let workspace = match super::workspace_relocation::lock_active_workspace(&self.job.data) {
+        let workspace = match self.job.hold_workspace() {
             Ok(guard) => guard,
-            Err(error) => return self.fail(LaunchFailure::Failed(error)).await,
+            Err(error) => return self.fail(error).await,
         };
-        self.start_game(&session, workspace).await
+        let game = match self.ensure_installed(options).await {
+            Ok(game) => game,
+            Err(error) => return self.fail(error).await,
+        };
+        if self.control.is_requested() {
+            return self.fail(LaunchFailure::Canceled).await;
+        }
+        self.start_game(&session, game, workspace).await
     }
 
     async fn start_game(
         &mut self,
         session: &Session,
+        game: std::fs::File,
         workspace: Option<std::fs::File>,
     ) -> Result<(), LaunchFailure> {
-        let game = match self.job.request.game_root.lock(GameAccess::Launch) {
-            Ok(lock) => lock,
-            Err(error) => {
-                return self
-                    .fail(LaunchFailure::Failed(format!(
-                        "Cannot lock shared game files for launch: {error}"
-                    )))
-                    .await;
-            }
-        };
         let _version = match self.job.lock_version() {
             Ok(version) => version,
             Err(failure) => return self.fail(failure).await,
         };
-        let configured = self
-            .job
-            .check_files()
-            .and_then(|()| self.job.configured_launch().map_err(launch_error));
+        let configured = self.job.configured_launch().map_err(launch_error);
         let (java, request) = match configured {
             Ok(configured) => configured,
             Err(failure) => return self.fail(failure).await,
         };
         self.advance(LaunchState::Prepared);
-        if self.cancellation.is_cancelled() {
+        if self.control.is_requested() {
             return self.fail(LaunchFailure::Canceled).await;
         }
         self.advance(LaunchState::Starting);
@@ -355,19 +314,52 @@ impl LaunchAttempt {
             .observation
             .as_ref()
             .expect("live launch attempt")
-            .running_notice();
-        let (launcher, started) =
-            process::reporting_launcher(self.job.data.clone(), workspace, game, running);
-        let result = flow::launch_with_session(&java, &launcher, request, session).await;
+            .game_notice();
+        let _workspace = workspace;
+        let (observer, started) = process::observer(game, running);
+        let result = flow::launch_observed(
+            &java,
+            &axlauncher_launch::ProcessLauncher,
+            request,
+            session,
+            observer,
+            self.control.stop_signal(),
+        )
+        .await;
         self.job.record_playtime(&started);
         match result {
-            Ok(_) => {
-                self.finish_after_dispatch(LaunchOutcome::Exited, None)
-                    .await;
-                Ok(())
-            }
+            Ok(outcome) => self.complete_run(outcome, session).await,
             Err(error) => self.fail(launch_error(error)).await,
         }
+    }
+
+    async fn complete_run(
+        &mut self,
+        outcome: axlauncher_launch::LaunchOutcome,
+        session: &Session,
+    ) -> Result<(), LaunchFailure> {
+        let axlauncher_launch::LaunchOutcome { run, command, .. } = outcome;
+        if let Some(observation) = self.observation.as_mut() {
+            let has_report =
+                diagnostics::record(observation.scope(), &self.job, &command, &run, session)
+                    .inspect_err(
+                        |error| tracing::error!(%error, "game diagnosis could not be prepared"),
+                    )
+                    .unwrap_or(false);
+            observation.record_run(run.exit, has_report);
+        }
+        let outcome = match run.termination {
+            axlauncher_spi::game::GameTermination::Exited => LaunchOutcome::Exited,
+            axlauncher_spi::game::GameTermination::Stopped => LaunchOutcome::Stopped,
+            axlauncher_spi::game::GameTermination::StartupFailed(kind) => {
+                return self.fail(LaunchFailure::StartupFailed(kind)).await;
+            }
+            axlauncher_spi::game::GameTermination::Crashed(kind) => {
+                return self.fail(LaunchFailure::Crashed(kind)).await;
+            }
+        };
+        self.finish_after_dispatch(outcome, None).await;
+        Ok(())
     }
 
     fn advance(&mut self, state: observe::LaunchState) {
@@ -395,7 +387,15 @@ impl LaunchAttempt {
 
 fn launch_error(error: FlowError) -> LaunchFailure {
     match error {
+        FlowError::Launch {
+            source: axlauncher_spi::game::LaunchError::Canceled,
+            ..
+        } => LaunchFailure::Canceled,
         FlowError::NoMatchingJava { required, .. } => LaunchFailure::JavaRequired(required),
+        FlowError::Launch {
+            source: axlauncher_spi::game::LaunchError::NotFound(_),
+            ..
+        } => LaunchFailure::StartupFailed(StartupFailure::SpawnFailed),
         error => LaunchFailure::Failed(error.to_string()),
     }
 }

@@ -14,8 +14,7 @@ use std::sync::{
 use std::time::Duration;
 
 use axlauncher_event::{
-    CallbackObserver, Delivery, EventBus, EventEnvelope, EventMetadata, Registration,
-    RegistrationError, Reservation, ScopedRegistration, TraceRecord,
+    Delivery, EventBus, EventEnvelope, EventMetadata, Reservation, TraceRecord,
 };
 use axlauncher_observability::{HookRegistry, Metrics};
 use axlauncher_scheduler_backend::{BackendScheduler, Limits, Reply, SchedulerError};
@@ -29,7 +28,10 @@ use self::content::{ContentTasks, DirectoryHold, FOLDER_RELEASE_TIMEOUT};
 use self::pipeline::command_pipeline;
 use super::downloads::DownloadCenter;
 
+mod completion;
 pub mod content;
+mod delivery;
+mod launch_access;
 mod lifecycle;
 mod observability;
 mod pipeline;
@@ -37,6 +39,11 @@ mod subscription;
 mod workers;
 
 pub use axlauncher_event::{EventId, EventOrigin, EventPayload, EventScope, ReserveError};
+pub use completion::RequestCompletion;
+pub(crate) use delivery::delivery_gap;
+pub use delivery::fatal_delivery;
+pub(super) use delivery::publish_reserved;
+use delivery::publish_terminal;
 pub use lifecycle::{
     DesktopEventStartupError, DesktopLifecycle, LifecycleEvent, Stage, StageStatus,
 };
@@ -136,6 +143,11 @@ impl DesktopEvents {
         }
     }
 
+    /// The shared runtime that drives desktop services.
+    pub fn runtime(&self) -> crate::desktop::DesktopRuntime {
+        crate::desktop::DesktopRuntime(self.runtime.clone())
+    }
+
     pub(in crate::desktop) fn command_pipeline<C, F>(
         &self,
         finalizer: F,
@@ -162,6 +174,34 @@ impl DesktopEvents {
         F: Future<Output = Result<T, E>> + Send,
     {
         self.commands.query(query, options, read)
+    }
+
+    /// Reserves, runs and settles a single blocking write inside its scope's lane.
+    pub(super) fn commit<T, E, Terminal>(
+        &self,
+        cause: EventMetadata,
+        write: impl FnOnce() -> Result<T, E> + Send + 'static,
+        terminal: impl FnOnce(&Result<T, E>) -> Terminal + Send + 'static,
+    ) -> Reply<T, E>
+    where
+        T: Send + 'static,
+        E: From<SchedulerError> + Send + 'static,
+        Terminal: EventPayload,
+    {
+        let events = self.clone();
+        self.commands.commit(&cause, async move {
+            let slot = events
+                .try_reserve(cause.scope)
+                .map_err(|error| match error {
+                    ReserveError::Closed => SchedulerError::Closed,
+                    ReserveError::TimedOut => SchedulerError::Busy,
+                })?;
+            let result = tokio::task::spawn_blocking(write)
+                .await
+                .unwrap_or_else(|_| Err(SchedulerError::Interrupted.into()));
+            publish_terminal(slot, &cause, terminal(&result)).await;
+            result
+        })
     }
 
     pub(super) fn spawn_cleanup(&self, task: impl Future<Output = ()> + Send + 'static) {
@@ -270,25 +310,6 @@ impl DesktopEvents {
         }))
     }
 
-    /// A registration belongs to one exact scope.
-    pub fn register(
-        &self,
-        scope: EventScope,
-        registration: Registration,
-    ) -> Result<ScopedRegistration, RegistrationError> {
-        self.bus.register(scope, self.instrument(registration))
-    }
-
-    /// A callback for one reserved event in the shared system scope.
-    pub fn register_event(
-        &self,
-        event: EventId,
-        registration: Registration,
-    ) -> Result<ScopedRegistration, RegistrationError> {
-        self.bus
-            .register_event(EventScope::System, event, self.instrument(registration))
-    }
-
     pub fn metrics(&self) -> Metrics {
         self.instrumentation.metrics()
     }
@@ -325,11 +346,6 @@ impl DesktopEvents {
         self.bus.reserve_pair(scope, Duration::ZERO)
     }
 
-    fn instrument(&self, registration: Registration) -> Registration {
-        let observer: Arc<dyn CallbackObserver> = self.instrumentation.clone();
-        registration.with_observer(observer)
-    }
-
     pub(super) async fn order_account_commits(
         &self,
         root: &RootEvents,
@@ -345,53 +361,6 @@ impl DesktopEvents {
     }
 }
 
-/// The reserved terminal event for a desktop request with a private result.
-pub struct RequestCompletion<E> {
-    slot: Reservation,
-    settled: E,
-}
-
-impl<E: EventPayload> RequestCompletion<E> {
-    pub(super) fn reserve(events: &DesktopEvents, settled: E) -> Result<Self, ReserveError> {
-        Ok(Self {
-            slot: events.try_reserve(EventScope::System)?,
-            settled,
-        })
-    }
-
-    pub fn id(&self) -> EventId {
-        self.slot.id()
-    }
-
-    pub async fn run<T>(self, request: impl Future<Output = T>) -> T {
-        let result = request.await;
-        let notice = self.slot.envelope(EventOrigin::System, self.settled, None);
-        publish_reserved(self.slot, notice);
-        result
-    }
-}
-
-pub(super) fn publish_reserved<E: EventPayload>(
-    reservation: Reservation,
-    event: EventEnvelope<E>,
-) -> Delivery {
-    let metadata = *event.metadata();
-    reservation
-        .publish(event, interrupted)
-        .unwrap_or_else(|error| {
-            fatal_delivery(&metadata, &error.to_string());
-        })
-}
-
-fn interrupted(metadata: &EventMetadata) {
-    fatal_delivery(metadata, "dispatch was interrupted after commit");
-}
-
-/// A live view cannot continue when a committed state was missed.
-pub fn fatal_delivery(metadata: &EventMetadata, reason: &str) -> ! {
-    axlauncher_observability::fatal(&format!(
-        "Fatal desktop event delivery failure for {} ({:?}): {reason}",
-        metadata.kind.payload_type, metadata.id
-    ));
-    std::process::abort()
-}
+#[cfg(test)]
+#[path = "../../../../tests/backend/core/src/desktop/events/publish.rs"]
+mod publish_tests;

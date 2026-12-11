@@ -348,7 +348,7 @@ fn prepare_selected_upgrade(
     waiting.catalog.link.version_label = release.into();
     let lock = read_pack_lock(&entry.directory).unwrap().unwrap();
     let defaults = crate::desktop::modpacks::options::upgrade_defaults(&waiting, &installed, &lock);
-    waiting.catalog.link.options = crate::desktop::on_worker(defaults).unwrap().unwrap();
+    waiting.catalog.link.options = crate::desktop::on_test_runtime(defaults).unwrap().unwrap();
     waiting.upgrade = Some(UpgradeTarget {
         source: ContentInstance::new(entry),
         installed,

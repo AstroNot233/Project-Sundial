@@ -9,7 +9,8 @@
 
 use std::path::{Path, PathBuf};
 
-use axlauncher_spi::{Java, JavaMode, LaunchCommand, LaunchError, Launcher};
+use axlauncher_spi::game::{LaunchCommand, LaunchError, Launcher};
+use axlauncher_spi::{Java, JavaMode};
 use axlauncher_storage::{GameDir, GameLayout, ManagedFile};
 
 use crate::HeapPolicy;
@@ -49,6 +50,8 @@ pub struct LaunchRequest {
     pub game_language: Option<GameLanguage>,
     /// Heap defaults for this request, when the caller supplies a policy.
     pub heap: Option<HeapPolicy>,
+    /// The memory-only identity of an actual launch attempt.
+    pub game_marker: Option<axlauncher_storage::GameMarker>,
 }
 
 /// What a completed launch produced.
@@ -58,6 +61,7 @@ pub struct LaunchOutcome {
     pub command: LaunchCommand,
     /// How many native files were unpacked.
     pub natives: usize,
+    pub run: axlauncher_spi::game::GameRun,
 }
 
 /// A resolved version with the parent declared by its source and matching Java.
@@ -206,6 +210,25 @@ pub async fn launch_with_session(
     request: LaunchRequest,
     session: &Session,
 ) -> Result<LaunchOutcome, FlowError> {
+    launch_observed(
+        java,
+        launcher,
+        request,
+        session,
+        std::sync::Arc::new(|_| {}),
+        axlauncher_spi::game::StopSignal::default(),
+    )
+    .await
+}
+
+pub async fn launch_observed(
+    java: &impl Java,
+    launcher: &impl Launcher,
+    request: LaunchRequest,
+    session: &Session,
+    observer: std::sync::Arc<axlauncher_spi::game::GameObserver>,
+    stop: axlauncher_spi::game::StopSignal,
+) -> Result<LaunchOutcome, FlowError> {
     let target = Target::host();
     let (version, _) = load_version(&request)?;
     let executable = java_executable(java, &version, &request)?;
@@ -213,8 +236,13 @@ pub async fn launch_with_session(
     let mut command = assemble(&executable, &version, &request, session, &target)?;
     prepare_game_language(&request, &version)?;
 
-    launcher
-        .launch_redacting(command.clone(), session.console_secret())
+    let run = launcher
+        .launch(axlauncher_spi::game::GameLaunch {
+            command: command.clone(),
+            console_secret: session.console_secret(),
+            observer,
+            stop,
+        })
         .await
         .map_err(|source| FlowError::Launch {
             program: executable,
@@ -222,7 +250,11 @@ pub async fn launch_with_session(
         })?;
 
     session.redact_command(&mut command);
-    Ok(LaunchOutcome { command, natives })
+    Ok(LaunchOutcome {
+        command,
+        natives,
+        run,
+    })
 }
 
 fn prepare_game_language(request: &LaunchRequest, version: &Version) -> Result<(), FlowError> {
@@ -255,12 +287,14 @@ pub fn preview_with_session(
     request: &LaunchRequest,
     session: &Session,
 ) -> Result<LaunchCommand, FlowError> {
-    let (version, _) = load_version(request)?;
-    let executable = java_executable(java, &version, request)?;
+    let mut request = request.clone();
+    request.game_marker = None;
+    let (version, _) = load_version(&request)?;
+    let executable = java_executable(java, &version, &request)?;
     assemble(
         &executable,
         &version,
-        request,
+        &request,
         &session.redacted(),
         &Target::host(),
     )
@@ -371,6 +405,11 @@ fn assemble(
     target: &Target,
 ) -> Result<LaunchCommand, FlowError> {
     let layout = Layout {
+        game_marker: request
+            .game_marker
+            .as_ref()
+            .map(axlauncher_storage::GameMarker::jvm_argument),
+        java_major: crate::JavaRuntime::inspect(executable).map(|runtime| runtime.major()),
         game_root: request.game_root.clone(),
         game_directory: request.instance_directory.clone(),
         natives_directory: natives_directory(request)?,

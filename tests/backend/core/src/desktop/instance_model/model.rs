@@ -9,6 +9,9 @@ use std::time::{Duration, SystemTime};
 use axlauncher_storage::{DirectoryDocument, VersionPath};
 
 use super::*;
+use crate::desktop::instance_discovery::{
+    discover_changed_root, discover_root, minecraft_tree, read_snapshot,
+};
 use crate::desktop::{events::DesktopLifecycle, launching::LaunchJob};
 
 fn minecraft_root(data: &DataDir, root: PathBuf, document: &str) -> InstanceRoot {
@@ -222,4 +225,26 @@ fn rewrite_in_place(path: &Path, contents: &str) {
         .set_modified(previous - Duration::from_secs(5))
         .unwrap();
     assert_eq!(parent.metadata().unwrap().modified().unwrap(), unchanged);
+}
+
+#[test]
+fn an_invalidated_root_is_read_again_even_when_its_directories_are_unchanged() {
+    let root = tempfile::tempdir().unwrap();
+    let data = DataDir::isolated(root.path()).unwrap();
+    profile::create(
+        data.path(DataPath::Profiles),
+        "Fixture",
+        profile::Game::new("1.21.11"),
+    )
+    .unwrap();
+    let mut discovery = discover_root(&data, &InstanceRoot::Workspace);
+    let unchanged = discovery.directory_snapshot().clone();
+    assert!(discover_changed_root(&data, &InstanceRoot::Workspace, &unchanged).is_none());
+    discovery.invalidate();
+    let reread = discover_changed_root(
+        &data,
+        &InstanceRoot::Workspace,
+        discovery.directory_snapshot(),
+    );
+    assert_eq!(reread.unwrap().instances.len(), 1);
 }

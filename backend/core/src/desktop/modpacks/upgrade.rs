@@ -333,7 +333,7 @@ fn review_target(
         .ok_or_else(|| message("The installed Minecraft version could not be identified."))?;
     let game_change = super::types::review::game_change(&previous, &game);
     let mods = if game_change.is_some() {
-        crate::desktop::on_worker(content.plan_upgrade_mods(&target.source, &game))
+        crate::desktop::on_current_runtime(content.plan_upgrade_mods(&target.source, &game))
             .map_err(message)?
             .map_err(message)?
             .0

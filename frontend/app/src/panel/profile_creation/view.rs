@@ -59,7 +59,7 @@ impl Render for ProfileCreation {
             })
             .children(self.install_progress.map(|progress| {
                 Label::new(crate::installation_progress::state_message(progress, cx))
-                    .id("new-minecraft-instance-progress")
+                    .id("new-instance-progress")
                     .text_sm()
             }))
             .child(self.version_mode_button(disabled, cx))

@@ -13,41 +13,25 @@ pub enum Document {
     Settings,
     Locations,
     JavaCatalog,
-    ContentNamesIndex,
-}
-
-pub(crate) enum Scope {
-    Config,
-    Machine,
 }
 
 impl Document {
-    pub(crate) fn scope(self) -> Scope {
-        match self {
-            Self::Accounts | Self::Settings | Self::Locations | Self::JavaCatalog => Scope::Config,
-            Self::ContentNamesIndex => Scope::Machine,
-        }
-    }
-
     pub(crate) fn path(self, directory: &Path) -> PathBuf {
-        directory.join(match self {
-            Self::Accounts => "accounts.json",
-            Self::Settings => "settings.json",
-            Self::Locations => "locations.json",
-            Self::JavaCatalog => "javas.json",
-            Self::ContentNamesIndex => "content-names.sqlite3",
-        })
+        directory.join(self.stem()).with_extension("json")
     }
 
     pub(crate) fn lock(self, directory: &Path) -> Result<File, LockError> {
-        let name = match self {
-            Self::Accounts => "accounts.lock",
-            Self::Settings => "settings.lock",
-            Self::Locations => "locations.lock",
-            Self::JavaCatalog => "javas.lock",
-            Self::ContentNamesIndex => "content-names.lock",
-        };
-        file_lock::with_parents(&directory.join(name), Mode::WaitExclusive)
+        let path = directory.join(self.stem()).with_extension("lock");
+        file_lock::with_parents(&path, Mode::WaitExclusive)
+    }
+
+    fn stem(self) -> &'static str {
+        match self {
+            Self::Accounts => "accounts",
+            Self::Settings => "settings",
+            Self::Locations => "locations",
+            Self::JavaCatalog => "javas",
+        }
     }
 }
 
@@ -122,6 +106,12 @@ pub enum ManagedFile<'name> {
         extension: &'name str,
     },
     InstanceOptions,
+    InstanceCrashReports,
+    InstanceLatestLog,
+    InstanceDebugLog,
+    JvmFatalErrorLog {
+        pid: u32,
+    },
     InstanceMods,
     InstanceResourcePacks,
     InstanceShaderPacks,
@@ -130,12 +120,18 @@ pub enum ManagedFile<'name> {
     WorldMarker,
     ContentNamesSource,
     ContentNamesArchive,
+    /// The verified names database identity, beside the database itself.
     DownloadBatchOutput(usize),
     RuntimeStaging,
     RuntimePackedObject(&'name str),
 }
 
 impl ManagedFile<'_> {
+    /// Resolves the managed location relative to its owning directory.
+    pub fn relative_path(self) -> PathBuf {
+        self.path(Path::new(""))
+    }
+
     pub fn path(self, directory: &Path) -> PathBuf {
         match self {
             Self::SettingsQuarantine(0) => directory.join("settings.json.invalid"),
@@ -177,6 +173,10 @@ impl ManagedFile<'_> {
                 directory.join(format!("{digest}.{extension}"))
             }
             Self::InstanceOptions => directory.join("options.txt"),
+            Self::InstanceCrashReports => directory.join("crash-reports"),
+            Self::InstanceLatestLog => directory.join("logs/latest.log"),
+            Self::InstanceDebugLog => directory.join("logs/debug.log"),
+            Self::JvmFatalErrorLog { pid } => directory.join(format!("hs_err_pid{pid}.log")),
             Self::InstanceMods => directory.join("mods"),
             Self::InstanceResourcePacks => directory.join("resourcepacks"),
             Self::InstanceShaderPacks => directory.join("shaderpacks"),

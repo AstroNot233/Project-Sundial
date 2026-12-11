@@ -26,7 +26,11 @@ fn scanning_a_replacement_leaves_the_published_inventory_until_refresh_finishes(
     let mods = ManagedFile::InstanceMods.path(instance.directory());
     fs::remove_file(mods.join("example.jar")).unwrap();
     fs::write(mods.join("replacement.jar"), b"new content").unwrap();
-    assert!(round::inventory_changed(&instance, &instance.read_cache().unwrap()).unwrap());
+    let current = round::changed_inventory(&instance, &instance.read_cache().unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(current[0].relative_path, "mods/replacement.jar");
+    assert_eq!(cached(), old);
 
     let result = runtime.block_on(round::run(
         &data,

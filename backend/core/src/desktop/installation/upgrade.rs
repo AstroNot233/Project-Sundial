@@ -20,7 +20,6 @@ use crate::desktop::{
     events::DesktopEvents,
     instance_model::{Instance, InstanceId},
     instances::{CommitSelection, DesktopInstances, InstanceChange, InstanceCreation},
-    on_worker,
     settings::DownloadOptions,
 };
 
@@ -110,8 +109,10 @@ impl DesktopInstanceUpgrade {
             return Err("Unlink the modpack before changing the Minecraft version.".into());
         }
         validate_target(&expected, &target)?;
-        let (mods, catalog_incomplete) = on_worker(content.plan_upgrade_mods(&source, &target))
-            .map_err(message)?
+        let (mods, catalog_incomplete) = self
+            .events
+            .runtime()
+            .block_on(content.plan_upgrade_mods(&source, &target))
             .map_err(message)?;
         tracing::info!(
             mods = mods.len(),
@@ -169,8 +170,10 @@ impl DesktopInstanceUpgrade {
         progress(InstanceUpgradeProgress::Copying);
         let (staged, profile, snapshot) = self.stage_upgrade(plan, name)?;
         progress(InstanceUpgradeProgress::PreparingMods);
-        on_worker(apply_upgrade_mods(&self.data, &staged, &plan.mods, stages))
-            .map_err(message)??;
+        self.events
+            .runtime()
+            .block_on(apply_upgrade_mods(&self.data, &staged, &plan.mods, stages))
+            .map_err(message)?;
         progress(InstanceUpgradeProgress::InstallingGame);
         let target = validate_target(&plan.expected, &plan.target)?;
         let instance = matches!(&mode, InstanceUpgradeMode::InPlace { .. })

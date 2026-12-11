@@ -192,9 +192,9 @@ impl RootView {
 }
 
 impl RootView {
-    pub(in crate::panel) fn install_new_minecraft(
+    pub(in crate::panel) fn install_new_instance(
         &mut self,
-        root: MinecraftRoot,
+        root: Option<MinecraftRoot>,
         name: String,
         game: &GameSelection,
         cx: &mut Context<'_, Self>,
@@ -228,7 +228,12 @@ impl RootView {
             form.set_progress(Some(InstallState::Preparing), cx)
         });
         let input = name.clone();
-        let task = cx.background_spawn(run_installation(request, root, input));
+        let task = cx.background_spawn(async move {
+            match root {
+                Some(root) => request.install_minecraft(&root, &input, drop),
+                None => request.install_new_workspace(&input),
+            }
+        });
         cx.spawn(async move |view, cx| {
             let _registration = registration;
             Self::watch_creation(view, cx, &name, progress, terminal, task).await;
@@ -241,13 +246,12 @@ impl RootView {
         name: &str,
         mut progress: LatestSubscription<EventView<InstallEvent>>,
         mut terminal: mpsc::Receiver<EventView<InstallTerminal>>,
-        task: Task<Result<std::path::PathBuf, String>>,
+        mut task: Task<Result<std::path::PathBuf, String>>,
     ) {
         let result = loop {
             tokio::select! {
-                event = terminal.recv() => {
-                    break if event.is_some() { task.await } else { Err("The installation result could not be observed.".into()) };
-                }
+                _ = terminal.recv() => break task.await,
+                result = &mut task => break result,
                 true = progress.changed() => {
                     let state = progress.latest().map(|event| event.payload().state);
                     if view.update(cx, |view, cx| view.set_creation_progress(state, cx)).is_err() {
@@ -268,14 +272,6 @@ impl RootView {
         self.profile_creation
             .update(cx, |form, cx| form.set_progress(state, cx));
     }
-}
-
-async fn run_installation(
-    request: InstallRequest,
-    root: MinecraftRoot,
-    name: String,
-) -> Result<std::path::PathBuf, String> {
-    request.install_minecraft(&root, &name, drop)
 }
 
 #[cfg(test)]

@@ -118,7 +118,6 @@ dependencies = [
  "cipher 0.5.2",
  "cpubits",
  "cpufeatures 0.3.1",
- "zeroize",
 ]
 
 [[package]]
@@ -640,7 +639,6 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
- "time",
  "tokio",
  "url",
 ]
@@ -670,7 +668,6 @@ dependencies = [
  "hex",
  "rusqlite",
  "sha2 0.11.3",
- "tempfile",
  "thiserror 2.0.21",
  "unicode-normalization",
  "xz2",
@@ -700,16 +697,21 @@ dependencies = [
  "axlauncher_content_catalog",
  "axlauncher_content_index",
  "axlauncher_content_names",
+ "axlauncher_crash_analysis",
  "axlauncher_domain",
  "axlauncher_download_engine",
  "axlauncher_download_spi",
  "axlauncher_event",
  "axlauncher_install",
+ "axlauncher_install_runtime",
  "axlauncher_instance_content",
+ "axlauncher_java_discovery",
  "axlauncher_launch",
  "axlauncher_loader",
+ "axlauncher_log_share",
  "axlauncher_mc_version",
  "axlauncher_minecraft_instances",
+ "axlauncher_mod_metadata",
  "axlauncher_modpack",
  "axlauncher_network",
  "axlauncher_network_spi",
@@ -721,6 +723,7 @@ dependencies = [
  "axlauncher_worker",
  "futures",
  "jiff",
+ "serde_json",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -729,6 +732,18 @@ dependencies = [
  "url",
  "uuid",
  "zip",
+]
+
+[[package]]
+name = "axlauncher_crash_analysis"
+version = "0.1.0"
+dependencies = [
+ "axlauncher_mod_metadata",
+ "axlauncher_spi",
+ "regex",
+ "serde",
+ "serde_json",
+ "toml 1.2.2+spec-1.1.0",
 ]
 
 [[package]]
@@ -800,6 +815,18 @@ dependencies = [
  "tracing",
  "url",
  "zip",
+]
+
+[[package]]
+name = "axlauncher_game_window"
+version = "0.1.0"
+dependencies = [
+ "axlauncher_attributes",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "rustix 1.1.6",
+ "windows-sys 0.61.2",
+ "x11rb",
 ]
 
 [[package]]
@@ -884,22 +911,14 @@ dependencies = [
  "axlauncher_storage",
  "futures",
  "hex",
+ "jiff",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
- "time",
  "tokio",
  "tokio-util",
  "tracing",
  "url",
-]
-
-[[package]]
-name = "axlauncher_instance_settings"
-version = "0.1.0"
-dependencies = [
- "axlauncher_domain",
- "axlauncher_worker",
 ]
 
 [[package]]
@@ -908,7 +927,6 @@ version = "0.1.0"
 dependencies = [
  "axlauncher_launch",
  "axlauncher_storage",
- "axlauncher_worker",
  "dunce",
  "tempfile",
 ]
@@ -919,12 +937,17 @@ version = "0.1.0"
 dependencies = [
  "axlauncher_attributes",
  "axlauncher_domain",
+ "axlauncher_game_window",
  "axlauncher_network_spi",
  "axlauncher_spi",
  "axlauncher_storage",
  "dunce",
+ "rustix 1.1.6",
  "serde",
  "serde_json",
+ "tracing",
+ "uuid",
+ "windows-sys 0.61.2",
  "zip",
 ]
 
@@ -942,6 +965,17 @@ dependencies = [
  "serde_json",
  "tokio",
  "zip",
+]
+
+[[package]]
+name = "axlauncher_log_share"
+version = "0.1.0"
+dependencies = [
+ "axlauncher_network_spi",
+ "serde",
+ "serde_json",
+ "tokio",
+ "url",
 ]
 
 [[package]]
@@ -995,8 +1029,12 @@ name = "axlauncher_mod_metadata"
 version = "0.1.0"
 dependencies = [
  "hex",
+ "serde",
+ "serde_json",
  "sha1_smol",
  "sha2 0.11.3",
+ "toml 1.2.2+spec-1.1.0",
+ "zip",
 ]
 
 [[package]]
@@ -1020,15 +1058,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "axlauncher_modrinth"
-version = "0.1.0"
-dependencies = [
- "axlauncher_content_catalog",
- "axlauncher_worker",
- "tokio",
-]
-
-[[package]]
 name = "axlauncher_network"
 version = "0.1.0"
 dependencies = [
@@ -1036,6 +1065,7 @@ dependencies = [
  "axlauncher_network_spi",
  "axlauncher_observability",
  "bytes",
+ "flate2",
  "futures",
  "hex",
  "hickory-proto",
@@ -1154,10 +1184,10 @@ dependencies = [
  "axlauncher_attributes",
  "axlauncher_domain",
  "axlauncher_network_spi",
+ "jiff",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
- "time",
 ]
 
 [[package]]
@@ -1231,25 +1261,17 @@ dependencies = [
 name = "axlauncher_worker"
 version = "0.1.0"
 dependencies = [
- "axlauncher_domain",
- "axlauncher_download_spi",
- "axlauncher_install",
  "axlauncher_network",
  "axlauncher_network_spi",
  "axlauncher_observability",
- "axlauncher_spi",
  "axlauncher_storage",
- "futures",
- "libc",
  "libloading 0.9.1",
  "serde",
  "serde_json",
  "tempfile",
  "tokio",
  "tracing",
- "url",
  "uuid",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1368,7 +1390,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2f6c7dbe95a6ed67ad9f18e57daf93a2f034c524b99fd2b76d18fdfeb6660aa"
 dependencies = [
  "hybrid-array",
- "zeroize",
 ]
 
 [[package]]
@@ -1504,15 +1525,6 @@ name = "bytes"
 version = "1.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
-
-[[package]]
-name = "bzip2"
-version = "0.6.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f3a53fac24f34a81bc9954b5d6cfce0c21e18ec6959f44f56e8e90e4bb7c346c"
-dependencies = [
- "libbz2-rs-sys",
-]
 
 [[package]]
 name = "c-enum"
@@ -2197,19 +2209,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
 
 [[package]]
-name = "deflate64"
-version = "0.1.12"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ac6b926516df9c60bfa16e107b21086399f8285a44ca9711344b9e553c5146e2"
-
-[[package]]
 name = "deranged"
 version = "0.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e"
-dependencies = [
- "serde_core",
-]
 
 [[package]]
 name = "derive_more"
@@ -2254,7 +2257,6 @@ dependencies = [
  "const-oid",
  "crypto-common 0.2.2",
  "ctutils",
- "zeroize",
 ]
 
 [[package]]
@@ -4788,12 +4790,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7a79a3332a6609480d7d0c9eab957bca6b455b91bb84e66d19f5ff66294b85b8"
 
 [[package]]
-name = "libbz2-rs-sys"
-version = "0.2.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a5314d1d545fce0307c770d791adf20d997e0b63b64e1ffeed8a920e290eabe4"
-
-[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4993,15 +4989,6 @@ dependencies = [
  "float_next_after",
  "lyon_path",
  "num-traits",
-]
-
-[[package]]
-name = "lzma-rust2"
-version = "0.25.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ef1d73c59a56771343712b22ea5615092c612c16ba291c0979e3105dfeec4890"
-dependencies = [
- "sha2 0.11.3",
 ]
 
 [[package]]
@@ -5957,7 +5944,7 @@ dependencies = [
  "md-5 0.10.6",
  "num",
  "num-bigint-dig",
- "pbkdf2 0.12.2",
+ "pbkdf2",
  "serde",
  "serde_bytes",
  "sha2 0.10.9",
@@ -6093,16 +6080,6 @@ checksum = "f8ed6a7761f76e3b9f92dfb0a60a6a6477c61024b775147ff0973a02653abaf2"
 dependencies = [
  "digest 0.10.7",
  "hmac 0.12.1",
-]
-
-[[package]]
-name = "pbkdf2"
-version = "0.13.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "112d82ceb8c5bf524d9af484d4e4970c9fd5a0cc15ba14ad93dccd28873b0629"
-dependencies = [
- "digest 0.11.3",
- "hmac 0.13.0",
 ]
 
 [[package]]
@@ -6450,12 +6427,6 @@ name = "powerfmt"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4a6394b9e965e73d0a289ee54f589087e2c676aedf60885baf52c76b771e4958"
-
-[[package]]
-name = "ppmd-rust"
-version = "1.5.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cd4acc8d264ea385db64ccfdcdfd5909ee9eda0975666723d59f3bfec80b3611"
 
 [[package]]
 name = "ppv-lite86"
@@ -7558,9 +7529,9 @@ dependencies = [
 
 [[package]]
 name = "serde"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba"
+checksum = "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9"
 dependencies = [
  "serde_core",
  "serde_derive",
@@ -7595,18 +7566,18 @@ dependencies = [
 
 [[package]]
 name = "serde_core"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48"
+checksum = "10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28"
 dependencies = [
  "serde_derive",
 ]
 
 [[package]]
 name = "serde_derive"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348"
+checksum = "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -7678,17 +7649,6 @@ dependencies = [
  "itoa",
  "ryu",
  "serde",
-]
-
-[[package]]
-name = "sha1"
-version = "0.11.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aacc4cc499359472b4abe1bf11d0b12e688af9a805fa5e3016f9a386dc2d0214"
-dependencies = [
- "cfg-if",
- "cpufeatures 0.3.1",
- "digest 0.11.3",
 ]
 
 [[package]]
@@ -8319,12 +8279,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cdb87b95ec50ddfa440816d227a17b2ccbdda963a316a727fda0fc4334f7d134"
 dependencies = [
  "deranged",
- "js-sys",
  "num-conv",
  "powerfmt",
  "serde_core",
  "time-core",
- "time-macros",
 ]
 
 [[package]]
@@ -8332,16 +8290,6 @@ name = "time-core"
 version = "0.1.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9e1c906769ad99c88eaa54e728060edef082f8e358ff32030cb7c7d315e81109"
-
-[[package]]
-name = "time-macros"
-version = "0.2.32"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7e689342a48d2ea927c87ea50cabf8594854bf940e9310208848d680d668ed85"
-dependencies = [
- "num-conv",
- "time-core",
-]
 
 [[package]]
 name = "tiny-keccak"
@@ -8877,6 +8825,7 @@ dependencies = [
  "idna",
  "percent-encoding",
  "serde",
+ "serde_derive",
 ]
 
 [[package]]
@@ -10759,28 +10708,18 @@ version = "9.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "07db37dec4a7c468df4723fba4cadb4822d1d0f10dbea367100b6a6881b2a9c9"
 dependencies = [
- "aes 0.9.4",
- "bzip2",
  "constant_time_eq",
  "crc32fast",
- "deflate64",
  "flate2",
  "getrandom 0.4.3",
- "hmac 0.13.0",
  "indexmap",
  "libc",
- "lzma-rust2",
  "memchr",
  "nix",
- "pbkdf2 0.13.0",
- "ppmd-rust",
- "sha1",
- "time",
  "typed-path",
  "windows-sys 0.61.2",
  "zeroize",
  "zopfli",
- "zstd",
 ]
 
 [[package]]
@@ -10818,34 +10757,6 @@ dependencies = [
  "rustix 1.1.6",
  "socket2",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "zstd"
-version = "0.14.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ad5020ab8f27bfc0024ad0a07aed6bf022a16208f479686fbed4fdd0c85eb0b3"
-dependencies = [
- "zstd-safe",
-]
-
-[[package]]
-name = "zstd-safe"
-version = "8.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5a9ea9cc2576c2fcc104e9cec04f46e3ede564f4fbc206831e4ef7e859a4140d"
-dependencies = [
- "zstd-sys",
-]
-
-[[package]]
-name = "zstd-sys"
-version = "2.1.3+zstd.1.5.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f729a06d0257428fd9d997ac8db7e1407bd0262ab016b085b36bc52957c0052d"
-dependencies = [
- "cc",
- "pkg-config",
 ]
 
 [[package]]

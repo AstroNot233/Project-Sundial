@@ -6,7 +6,9 @@ use std::net::TcpListener;
 use std::time::Duration;
 
 use super::*;
-use crate::desktop::{downloads::TaskState, events::DesktopLifecycle, settings::SettingsSnapshot};
+use crate::desktop::{
+    downloads::TaskState, events::DesktopLifecycle, on_test_runtime, settings::SettingsSnapshot,
+};
 
 #[test]
 fn a_probe_saves_the_http1_response_under_the_data_root() {
@@ -20,7 +22,7 @@ fn a_probe_saves_the_http1_response_under_the_data_root() {
     let server = std::thread::spawn(move || serve_http1(listener));
     let network = axlauncher_network::ReqwestNetwork::desktop().unwrap();
     let downloader = axlauncher_download_engine::Direct(&network);
-    on_worker(transfer(
+    on_test_runtime(transfer(
         &downloader,
         &url,
         &destination,
@@ -83,7 +85,7 @@ fn a_failed_link_does_not_prevent_other_outputs() {
     let (report, mut outcomes) = mpsc::unbounded_channel();
     let network = axlauncher_network::ReqwestNetwork::desktop().unwrap();
     let downloader = axlauncher_download_engine::Direct(&network);
-    let (cancelled, failed) = on_worker(transfer_batch(
+    let (cancelled, failed) = on_test_runtime(transfer_batch(
         &directory,
         vec![(1, url), (3, "invalid-url".into())],
         &downloader,
@@ -115,7 +117,7 @@ fn cancelling_a_batch_preserves_a_completed_file_and_drains_the_in_flight_transf
         marker: marker.clone(),
     };
     let (report, mut outcomes) = mpsc::unbounded_channel();
-    let (cancelled, failed) = on_worker(transfer_batch(
+    let (cancelled, failed) = on_test_runtime(transfer_batch(
         root.path(),
         vec![
             (1, "ok".into()),

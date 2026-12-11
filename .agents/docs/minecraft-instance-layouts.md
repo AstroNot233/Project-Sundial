@@ -252,7 +252,7 @@ independent tool. `DiscoveryError::UnsupportedSchema` applies to an unknown
 [pcl-assets]: https://github.com/PCL-Community/PCL-CE/blob/d530811c8e464d631e8d159e76c8f78d238812a9/PCL.Launcher.Core/Minecraft/GameAssets/GameAssets.cs#L115-L161
 [pcl-natives]: https://github.com/PCL-Community/PCL-CE/blob/d530811c8e464d631e8d159e76c8f78d238812a9/PCL.Launcher.Core/Launch/Natives.cs#L99-L117
 [repo-policy]: ../../AGENTS.md
-[axolotl-auth-agent]: ../../backend/owners/install/src/auth_agent.rs
+[axolotl-auth-agent]: ../../backend/owners/installation/install/src/auth_agent.rs
 [axolotl-paths]: ../../backend/owners/storage/layout/src/paths.rs
 [axolotl-game-dir]: ../../backend/owners/storage/layout/src/game_dir.rs
 [axolotl-staging]: ../../backend/owners/state/src/profile/staged.rs

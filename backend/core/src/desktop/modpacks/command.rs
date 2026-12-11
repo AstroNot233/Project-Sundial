@@ -342,7 +342,7 @@ async fn prepare_local(
             return Err(SchedulerError::Cancelled.into());
         }
         () = task.cancelled() => return Err(SchedulerError::Cancelled.into()),
-        link = super::identify::find_link(data.clone(), archive, selected, task.clone()) => link,
+        link = super::identify::find_link(archive, selected, task.clone()) => link,
     };
     if link.is_some() {
         super::identify::files::identify_plan(&data, &mut plan, &task).await?;

@@ -22,8 +22,8 @@ axlauncher_download_spi = { workspace = true }
 axlauncher_spi = { workspace = true }
 futures = { workspace = true }
 hex = { workspace = true }
+jiff = { workspace = true }
 thiserror = { workspace = true }
-time = { workspace = true }
 tokio = { workspace = true, features = ["macros"] }
 tokio-util = { workspace = true }
 tracing = { workspace = true }

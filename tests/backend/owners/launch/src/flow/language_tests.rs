@@ -6,12 +6,25 @@ use super::*;
 struct CheckOptions(&'static str);
 
 impl Launcher for CheckOptions {
-    async fn launch(&self, command: LaunchCommand) -> Result<(), LaunchError> {
+    async fn launch(
+        &self,
+        launch: axlauncher_spi::game::GameLaunch<'_>,
+    ) -> Result<axlauncher_spi::game::GameRun, LaunchError> {
+        let command = launch.command;
         assert_eq!(
             fs::read_to_string(command.working_directory.join("options.txt")).unwrap(),
             self.0,
         );
-        Ok(())
+        Ok(axlauncher_spi::game::GameRun {
+            termination: axlauncher_spi::game::GameTermination::Exited,
+            exit: axlauncher_spi::game::ExitStatusFacts {
+                code: Some(0),
+                signal: None,
+            },
+            ready: true,
+            console_log: PathBuf::new(),
+            artifacts: None,
+        })
     }
 }
 

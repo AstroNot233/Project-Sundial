@@ -129,7 +129,7 @@ fn build_command(
     id: &str,
     document: &version::Version,
     target: &Target,
-) -> axlauncher_spi::LaunchCommand {
+) -> axlauncher_spi::game::LaunchCommand {
     let instance = std::env::temp_dir()
         .join("axlauncher-real-manifest")
         .join(id);
@@ -140,6 +140,8 @@ fn build_command(
         launcher_name: "Axolotl Launcher".into(),
         launcher_version: "0.1.0".into(),
         version_name: None,
+        game_marker: None,
+        java_major: None,
     };
 
     plan::build(
@@ -153,7 +155,7 @@ fn build_command(
     .unwrap_or_else(|error| panic!("{id}: {error}"))
 }
 
-fn assert_no_placeholders(id: &str, command: &axlauncher_spi::LaunchCommand) {
+fn assert_no_placeholders(id: &str, command: &axlauncher_spi::game::LaunchCommand) {
     let unresolved: Vec<&String> = command
         .args
         .iter()
@@ -168,7 +170,7 @@ fn assert_no_placeholders(id: &str, command: &axlauncher_spi::LaunchCommand) {
 fn assert_main_class(
     id: &str,
     document: &version::Version,
-    command: &axlauncher_spi::LaunchCommand,
+    command: &axlauncher_spi::game::LaunchCommand,
 ) {
     assert!(
         command

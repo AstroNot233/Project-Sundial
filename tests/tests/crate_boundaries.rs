@@ -17,14 +17,7 @@ mod dev_tools;
 #[path = "event_paths/dependency_graph.rs"]
 mod event_graph;
 
-const WORKER_IMPLEMENTATIONS: [&str; 6] = [
-    "axlauncher_accounts",
-    "axlauncher_download_engine",
-    "axlauncher_java_discovery",
-    "axlauncher_instance_settings",
-    "axlauncher_install_runtime",
-    "axlauncher_modrinth",
-];
+const WORKER_IMPLEMENTATIONS: [&str; 1] = ["axlauncher_accounts"];
 
 #[derive(Deserialize)]
 struct Workspace {
@@ -81,6 +74,7 @@ fn core_system(directory: &Path) -> bool {
                 "backend/contracts",
                 "backend/owners",
                 "backend/owners/content",
+                "backend/owners/installation",
             ]
             .iter()
             .any(|root| parent == Path::new(root))
@@ -125,20 +119,13 @@ fn core_edge(owner: &str, dependency: &str, target_dir: &Path) -> bool {
             instance_content_edge(owner, dependency)
         }
         "axlauncher_spi" => matches!(dependency, "axlauncher_domain" | "axlauncher_network_spi"),
-        "axlauncher_java_discovery" => matches!(
-            dependency,
-            "axlauncher_launch" | "axlauncher_storage" | "axlauncher_worker"
-        ),
+        "axlauncher_java_discovery" => {
+            matches!(dependency, "axlauncher_launch" | "axlauncher_storage")
+        }
         "axlauncher_content_catalog" => matches!(
             dependency,
             "axlauncher_network" | "axlauncher_network_spi" | "axlauncher_spi"
         ),
-        "axlauncher_modrinth" => {
-            matches!(
-                dependency,
-                "axlauncher_content_catalog" | "axlauncher_worker"
-            )
-        }
         "axlauncher_storage" => {
             matches!(dependency, "axlauncher_spi" | "axlauncher_storage_layout")
         }
@@ -188,6 +175,9 @@ fn implementation_edge(owner: &str, dependency: &str) -> bool {
                 | "axlauncher_state"
                 | "axlauncher_launch"
         ),
+        "axlauncher_crash_analysis" | "axlauncher_log_share" => false,
+        "axlauncher_mod_metadata" => owner == "axlauncher_crash_analysis",
+        "axlauncher_game_window" => owner == "axlauncher_launch",
         "axlauncher_launch" => {
             matches!(owner, "axlauncher_install" | "axlauncher_install_runtime")
         }
@@ -220,6 +210,7 @@ fn implementation_edge(owner: &str, dependency: &str) -> bool {
 fn resource_owners(dependency: &str) -> Option<&'static [&'static str]> {
     match dependency {
         "axlauncher_event" => None,
+        "x11rb" => Some(&["axlauncher_game_window"]),
         "reqwest" => Some(&["axlauncher_network"]),
         "libloading" => Some(&["axlauncher_worker"]),
         "keyring" | "sysinfo" | "windows-registry" => Some(&["axlauncher_storage"]),
@@ -238,9 +229,6 @@ fn dependency_allowed(owner: &str, name: &str, directory: Option<&Path>) -> bool
             owner,
             "axlauncher_core" | "axlauncher_scheduler" | "axlauncher_scheduler_backend"
         );
-    }
-    if owner == "axlauncher_instance_settings" {
-        return matches!(name, "axlauncher_domain" | "axlauncher_worker");
     }
     if matches!(
         name,

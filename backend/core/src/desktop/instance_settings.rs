@@ -1,4 +1,4 @@
-//! Cold edits validated by the embedded settings worker and committed by state.
+//! Instance edits validated in process and committed by state.
 
 use super::data::DataRoot;
 use super::instances::CommitSelection;
@@ -15,18 +15,57 @@ use axlauncher_state::profile::{
 };
 use axlauncher_state::{self as state, SettingsError};
 use axlauncher_storage::{DataDir, DataPath};
-use axlauncher_worker::instance_settings::{
-    self, Edit, GlobalHeap, InvalidEdit, Reply, ValidatedEdit,
-};
 
 use super::instance_model::{Instance, InstanceId, InstanceKey};
-use super::on_worker;
 use super::{
     events::DesktopEvents,
     instances::{DesktopInstances, InstanceChange, InstanceFolderMove},
 };
 
-pub use axlauncher_worker::instance_settings::InstanceHeap;
+/// The global maximum heap requested by the settings panel.
+#[derive(Clone, Copy, Debug)]
+pub enum GlobalHeap {
+    Automatic,
+    ManualMib(u32),
+}
+
+impl GlobalHeap {
+    pub(super) fn validate(self) -> Result<MemoryAllocation, EditError> {
+        Ok(match self {
+            Self::Automatic => MemoryAllocation::Automatic,
+            Self::ManualMib(mib) => MemoryAllocation::Manual(heap(mib)?),
+        })
+    }
+}
+
+/// The per-instance maximum heap requested by the instance panel.
+#[derive(Clone, Copy, Debug)]
+pub enum InstanceHeap {
+    Inherit,
+    ManualMib(u32),
+}
+
+impl InstanceHeap {
+    fn validate(self) -> Result<Option<MaximumHeap>, EditError> {
+        match self {
+            Self::Inherit => Ok(None),
+            Self::ManualMib(mib) => heap(mib).map(Some),
+        }
+    }
+}
+
+fn heap(mib: u32) -> Result<MaximumHeap, EditError> {
+    MaximumHeap::new(mib).ok_or(EditError::InvalidHeap)
+}
+
+/// Trims a requested display name and rejects names without visible text.
+fn validate_name(name: &str) -> Result<String, EditError> {
+    let name = name.trim();
+    if !is_visible_instance_name(name) {
+        return Err(EditError::InvalidName);
+    }
+    Ok(name.to_owned())
+}
 
 mod facade;
 mod native;
@@ -172,7 +211,7 @@ impl InstanceTarget {
         cancel: &EditCancellation,
     ) -> Result<PathBuf, EditError> {
         let native = self.native.as_ref().ok_or(EditError::ChangedScope)?;
-        let name = checked_name(data, self, name, cancel)?;
+        let name = checked_name(data, self, name)?;
         native.rename(data, events, &name, cancel)
     }
 
@@ -206,7 +245,6 @@ impl InstanceTarget {
 
 #[derive(Debug)]
 pub enum EditError {
-    Worker(String),
     InvalidHeap,
     InvalidName,
     ChangedScope,
@@ -223,7 +261,6 @@ pub enum EditError {
 impl fmt::Display for EditError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Worker(error) => formatter.write_str(error),
             Self::InvalidHeap => write!(
                 formatter,
                 "The maximum heap must be at least {} MiB.",
@@ -259,10 +296,7 @@ pub fn set_instance_heap(
     cancel: &EditCancellation,
 ) -> Result<Option<MaximumHeap>, EditError> {
     instance.check_scope(data)?;
-    let edit = Edit::InstanceHeap(choice);
-    let ValidatedEdit::InstanceHeap(memory) = checked(data, &edit, cancel)? else {
-        return Err(different_edit());
-    };
+    let memory = choice.validate()?;
     instance.commit_heap(data, events, memory, cancel)
 }
 
@@ -285,8 +319,9 @@ fn commit_heap(
     .map_err(EditError::Instance)?;
     let saved = saved.memory();
     if saved != instance.heap {
-        commits.publish(
-            Some(instance.event_id()),
+        commits.publish_in_place(
+            instance.directory(),
+            instance.event_id(),
             InstanceChange::HeapChanged(saved),
         );
     }
@@ -304,7 +339,7 @@ pub fn rename(
     if instance.is_minecraft() {
         return Err(EditError::ChangedScope);
     }
-    let name = checked_name(data, instance, name, cancel)?;
+    let name = checked_name(data, instance, name)?;
     let instances = DesktopInstances::new(data.clone(), events);
     commit_name(&instances, instance, &name, cancel)
 }
@@ -327,8 +362,9 @@ fn commit_name(
     )
     .map_err(EditError::Instance)?;
     if saved.instance.name != instance.name {
-        commits.publish(
-            Some(instance.event_id()),
+        commits.publish_in_place(
+            instance.directory(),
+            instance.event_id(),
             InstanceChange::Renamed {
                 display_name_changed: true,
                 folder: None,
@@ -350,7 +386,7 @@ pub fn rename_with_folder(
     if instance.is_minecraft() {
         return Err(EditError::ChangedScope);
     }
-    let name = checked_name(data, instance, name, cancel)?;
+    let name = checked_name(data, instance, name)?;
     let _workspace = super::data::lock_active_workspace(data)
         .map_err(|error| EditError::ContentBusy(std::io::Error::other(error)))?;
     let _released = events
@@ -389,74 +425,9 @@ fn checked_name(
     data: &DataDir,
     instance: &InstanceTarget,
     name: &str,
-    cancel: &EditCancellation,
 ) -> Result<String, EditError> {
     instance.check_scope(data)?;
-    let edit = Edit::Rename(name.to_owned());
-    match checked(data, &edit, cancel)? {
-        ValidatedEdit::Rename(name) => Ok(name),
-        _ => Err(different_edit()),
-    }
-}
-
-fn checked(
-    data: &DataDir,
-    edit: &Edit,
-    cancel: &EditCancellation,
-) -> Result<ValidatedEdit, EditError> {
-    on_worker(async {
-        tokio::select! {
-            biased;
-            () = cancel.0.cancelled() => Err(EditError::Cancelled),
-            reply = check_edit(data, edit) => reply,
-        }
-    })
-    .map_err(|error| EditError::Worker(error.to_string()))?
-}
-
-pub(super) async fn check_edit(data: &DataDir, edit: &Edit) -> Result<ValidatedEdit, EditError> {
-    let reply = instance_settings::validate(data, edit)
-        .await
-        .map_err(EditError::Worker)?;
-    verify_reply(edit, reply)
-}
-
-fn verify_reply(edit: &Edit, reply: Reply) -> Result<ValidatedEdit, EditError> {
-    let accepted = match reply {
-        Reply::Validated(accepted) => accepted,
-        Reply::Rejected(InvalidEdit::InvalidHeap) => return Err(EditError::InvalidHeap),
-        Reply::Rejected(InvalidEdit::InvalidName) => return Err(EditError::InvalidName),
-    };
-    if matches_edit(edit, &accepted) {
-        return Ok(accepted);
-    }
-    Err(different_edit())
-}
-
-pub(super) fn different_edit() -> EditError {
-    EditError::Worker("The settings worker returned a different edit.".into())
-}
-
-fn matches_edit(edit: &Edit, accepted: &ValidatedEdit) -> bool {
-    match (edit, accepted) {
-        (
-            Edit::GlobalHeap(GlobalHeap::Automatic),
-            ValidatedEdit::GlobalHeap(MemoryAllocation::Automatic),
-        )
-        | (Edit::InstanceHeap(InstanceHeap::Inherit), ValidatedEdit::InstanceHeap(None)) => true,
-        (
-            Edit::GlobalHeap(GlobalHeap::ManualMib(mib)),
-            ValidatedEdit::GlobalHeap(MemoryAllocation::Manual(heap)),
-        )
-        | (
-            Edit::InstanceHeap(InstanceHeap::ManualMib(mib)),
-            ValidatedEdit::InstanceHeap(Some(heap)),
-        ) => *mib == heap.mib(),
-        (Edit::Rename(input), ValidatedEdit::Rename(name)) => {
-            input.trim() == name && is_visible_instance_name(name)
-        }
-        _ => false,
-    }
+    validate_name(name)
 }
 
 #[cfg(test)]

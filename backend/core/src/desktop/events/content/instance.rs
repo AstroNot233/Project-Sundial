@@ -144,7 +144,7 @@ impl ContentInstance {
         }
     }
 
-    pub(super) fn read_cache(&self) -> std::io::Result<Cache> {
+    pub(in crate::desktop) fn read_cache(&self) -> std::io::Result<Cache> {
         Cache::read(&self.cache_path())
     }
 

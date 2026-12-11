@@ -6,8 +6,9 @@
 use std::sync::Arc;
 
 use axlauncher_download_spi::PackOrigins;
-use axlauncher_storage::DataDir;
-use axlauncher_worker::{Cancellation, downloads::TransferProgress};
+use axlauncher_worker::Cancellation;
+
+use super::download_progress::TransferProgress;
 
 use super::download_center::{Inner, Stage};
 use super::downloads::{
@@ -41,7 +42,16 @@ impl DownloadCenter {
         label: &str,
         planned: &[StageKind],
     ) -> Result<TaskOwner, DownloadsClosed> {
-        let cancellation = Cancellation::default();
+        self.begin_cancellable(kind, label, planned, Cancellation::default())
+    }
+
+    pub(in crate::desktop) fn begin_cancellable(
+        &self,
+        kind: DownloadTaskKind,
+        label: &str,
+        planned: &[StageKind],
+        cancellation: Cancellation,
+    ) -> Result<TaskOwner, DownloadsClosed> {
         let id = self.0.insert(kind, label, planned, cancellation.clone())?;
         Ok(TaskOwner {
             task: TaskStages {
@@ -204,16 +214,15 @@ impl StageHandle {
         }
     }
 
-    pub fn downloader(&self, options: &DownloadOptions, data: &DataDir) -> StageDownloader {
-        StageDownloader::new(minecraft(data, options), self.progress())
+    pub fn downloader(&self, options: &DownloadOptions) -> StageDownloader {
+        StageDownloader::new(minecraft(options), self.progress())
     }
 
-    pub fn pack_downloader(&self, data: &DataDir, origins: PackOrigins) -> StageDownloader {
+    pub fn pack_downloader(&self, origins: PackOrigins) -> StageDownloader {
         StageDownloader::new(
-            axlauncher_worker::downloads::Downloads::new(
-                data.clone(),
-                axlauncher_worker::downloads::Route::Pack(origins),
-            ),
+            super::download_transport::Downloads::new(super::download_transport::Route::Pack(
+                origins,
+            )),
             self.progress(),
         )
     }

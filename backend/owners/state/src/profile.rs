@@ -41,10 +41,13 @@ pub use content_files::{
     replace_content, set_content_enabled, stage_content,
 };
 pub use create::create;
-pub use discovery::{DiscoveredProfile, DiscoveryError, ProfileDiscovery, discover};
+pub use discovery::{
+    DiscoveredProfile, DiscoveryError, ProfileDiscovery, discover, discover_directory,
+    discovery_order,
+};
 pub use folders::{ProfileFolderName, delete_folder, open_folder};
 pub use game::{Game, Loader};
-pub use installation::{mark_failed, mark_installed};
+pub use installation::{mark_failed, mark_installed, mark_installed_if_current};
 pub use pack::{read_pack_lock, unlink_pack};
 pub use resource_directory::{ContentDestination, ContentFileError, ContentFileStamp};
 pub use resources::{

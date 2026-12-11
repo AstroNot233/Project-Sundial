@@ -71,10 +71,7 @@ fn revenue(origin: &Url, range: &RevenueRange) -> Result<Route, CatalogError> {
         .into_iter()
         .filter_map(|(key, timestamp)| Some((key, timestamp?)))
     {
-        let timestamp = timestamp
-            .format(&time::format_description::well_known::Rfc3339)
-            .map_err(|_| CatalogError::InvalidRequest)?;
-        parameter(&mut url, key, timestamp);
+        parameter(&mut url, key, timestamp.to_string());
     }
     Ok(Route::get(url, |body| {
         parse(body).map(Payload::PlatformRevenue)

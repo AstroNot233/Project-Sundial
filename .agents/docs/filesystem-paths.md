@@ -17,7 +17,6 @@ in `state` for Java preferences.
 | Launcher documents | `settings/*.json` and matching locks | `DataDir::document()` and `DataDir::lock_document()` |
 | Workspace and registrations | `settings/locations.json` | `Document::Locations` |
 | Shared content metadata cache | `content.db` under the machine cache | `DataDir::path(DataPath::ContentIndex)` |
-| Bundled content names | `content-names.sqlite3` under the machine cache | `DataDir::document(Document::ContentNamesIndex)` |
 | Managed Java runtimes | `meta/runtimes` under the workspace | `DataDir::path(DataPath::JavaVersions)` |
 | Minecraft instance content | `AXLauncher/content-cache` and `AXLauncher/content-staging` under the physical game directory | `minecraft_instances::ContentLocation` and `ManagedFile` |
 | Modpack file ownership | `.axlpack` in a workspace profile or `AXLauncher/pack-lock.json` in an isolated Minecraft version | `ManagedFile::InstancePackLock` and `ManagedFile::MinecraftPackLock` |
@@ -58,10 +57,9 @@ and isolated modes have a fixed workspace.
 Core applies a pending change before instance discovery. Game launches and
 installations verify the saved workspace under a shared lock in configuration.
 They retain the lock through process exit and completion of installation
-writes. Relocation takes the exclusive lock and checks recorded process
-identities for games that outlive their launcher. Storage renames the
-workspace on the same volume. Across
-volumes it flushes the copied files and compares their contents in a
+writes. Relocation takes the exclusive lock and scans processes for the data
+root's launch marker to find games that outlive their launcher. Storage renames
+the workspace on the same volume. Across volumes it flushes the copied files and compares their contents in a
 `.axolotl-move-<key>-<random>` directory beside the destination, then publishes
 it with a rename. A retry clears staging left by the same move.
 After publication, State records the destination as active and changes the
