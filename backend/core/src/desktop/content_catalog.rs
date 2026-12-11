@@ -19,7 +19,7 @@ mod kind;
 mod modrinth;
 mod search;
 
-pub use axlauncher_content_catalog::bbsmc::{CloudDownload, CloudDrive};
+pub use axlauncher_content_catalog::bbsmc::{DownloadSite, ExternalDownload};
 pub use download::{CatalogDownloadError, VersionFile};
 pub use kind::ProjectKind;
 
@@ -302,13 +302,13 @@ pub struct VersionSummary {
     pub game_versions: Vec<String>,
     pub loaders: Vec<String>,
     pub files: Vec<VersionFile>,
-    pub(super) cloud_downloads: Vec<CloudDownload>,
+    pub(super) external_downloads: Vec<ExternalDownload>,
 }
 
 impl VersionSummary {
-    /// Cloud drive shares for a manually downloaded version.
-    pub fn cloud_downloads(&self) -> &[CloudDownload] {
-        &self.cloud_downloads
+    /// Links that let the browser download an archive for the selected version.
+    pub fn external_downloads(&self) -> &[ExternalDownload] {
+        &self.external_downloads
     }
 }
 

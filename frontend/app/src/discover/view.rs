@@ -13,8 +13,8 @@ use axlauncher_core::desktop::content_catalog::{Page, ProjectSummary};
 
 use super::{Discover, Output, PageCursor, ProjectOutput, ProjectTab, tr};
 
-#[path = "view/cloud_download.rs"]
-mod cloud_download;
+#[path = "view/bbsmc_download.rs"]
+mod bbsmc_download;
 #[path = "view/modpacks.rs"]
 mod modpacks;
 #[path = "view/project.rs"]

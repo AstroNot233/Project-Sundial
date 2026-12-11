@@ -1,7 +1,7 @@
-use super::{CloudDrive, ModpackVersion};
+use super::{DownloadSite, ModpackVersion};
 
 #[test]
-fn cloud_links_keep_share_parameters_and_discard_cdn_and_other_urls() {
+fn cdn_and_cloud_downloads_share_the_same_browser_choices() {
     let version: ModpackVersion = serde_json::from_value(serde_json::json!({
         "id": "Vt03UhFi",
         "project_id": "1p2TFl6X",
@@ -12,9 +12,15 @@ fn cloud_links_keep_share_parameters_and_discard_cdn_and_other_urls() {
         "game_versions": ["1.20.1"],
         "loaders": ["fabric"],
         "disk_only": true,
-        "files": [{
-            "url": "https://cdn.bbsmc.net/bbsmc/example.mrpack"
-        }],
+        "files": [
+            { "filename": "client.mrpack", "url": cdn("client.mrpack?token=example"), "primary": true },
+            { "filename": "client.mrpack", "url": cdn("client.mrpack?token=example") },
+            { "filename": "variant.zip", "url": cdn("variant.zip") },
+            { "filename": "client.zip", "url": cdn("image.webp") },
+            { "filename": "external.zip", "url": "https://cdn.bbsmc.net.example.org/bbsmc/data/1p2TFl6X/versions/Vt03UhFi/external.zip" },
+            { "filename": "wrong.zip", "url": "https://cdn.bbsmc.net/bbsmc/data/1p2TFl6X/versions/wrong/wrong.zip" },
+            { "filename": "", "url": "https://pan.quark.cn/s/test" }
+        ],
         "disk_urls": [
             { "url": "https://pan.baidu.com/s/test?pwd=1234" },
             { "url": "https://pan.baidu.com/s/test?pwd=1234" },
@@ -29,9 +35,36 @@ fn cloud_links_keep_share_parameters_and_discard_cdn_and_other_urls() {
     .unwrap();
     let (version, links) = version.into_parts();
     assert_eq!(version.version_number, "3.5.2");
-    assert!(matches!(links.as_slice(), [baidu, quark, xunlei]
-        if matches!(baidu.drive(), CloudDrive::Baidu)
+    assert!(
+        matches!(links.as_slice(), [baidu, quark, xunlei, mrpack, zip]
+        if matches!(baidu.site(), DownloadSite::Baidu)
             && baidu.url().query() == Some("pwd=1234")
-            && matches!(quark.drive(), CloudDrive::Quark)
-            && matches!(xunlei.drive(), CloudDrive::Xunlei)));
+            && matches!(quark.site(), DownloadSite::Quark)
+            && matches!(xunlei.site(), DownloadSite::Xunlei)
+            && matches!(mrpack.site(), DownloadSite::BbsMcCdn(name) if name == "client.mrpack")
+            && mrpack.url().query() == Some("token=example")
+            && matches!(zip.site(), DownloadSite::BbsMcCdn(name) if name == "variant.zip"))
+    );
+}
+
+#[test]
+fn a_cdn_link_is_available_when_no_cloud_drive_is_listed() {
+    let version: ModpackVersion = serde_json::from_value(serde_json::json!({
+        "id": "Vt03UhFi",
+        "project_id": "1p2TFl6X",
+        "version_number": "3.5.2",
+        "date_published": "2026-02-26T16:24:58.070251Z",
+        "version_type": "beta",
+        "game_versions": ["1.20.1"],
+        "loaders": ["fabric"],
+        "files": [{ "filename": "client.zip", "url": cdn("client.zip") }],
+        "disk_urls": null
+    }))
+    .unwrap();
+    let (_, links) = version.into_parts();
+    assert!(matches!(links.as_slice(), [link] if link.url().as_str() == cdn("client.zip")));
+}
+
+fn cdn(file: &str) -> String {
+    format!("https://cdn.bbsmc.net/bbsmc/data/1p2TFl6X/versions/Vt03UhFi/{file}")
 }

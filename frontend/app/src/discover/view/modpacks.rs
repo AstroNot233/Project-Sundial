@@ -61,7 +61,7 @@ impl Discover {
         );
         let name = primary_name(project, cx).to_owned();
         if self.provider == Provider::BbsMc {
-            return self.cloud_download_button(id, project.id.clone(), name, version, cx);
+            return self.bbsmc_download_button(id, project.id.clone(), name, version, cx);
         }
         let pack = CatalogProject {
             provider: self.provider,

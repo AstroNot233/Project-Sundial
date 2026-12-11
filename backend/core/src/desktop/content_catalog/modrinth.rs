@@ -367,7 +367,7 @@ fn version_summary(version: Version) -> VersionSummary {
             .into_iter()
             .map(VersionFile::modrinth)
             .collect(),
-        cloud_downloads: Vec::new(),
+        external_downloads: Vec::new(),
     }
 }
 

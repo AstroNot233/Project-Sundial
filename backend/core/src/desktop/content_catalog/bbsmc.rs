@@ -104,7 +104,7 @@ async fn versions(
         .filter(|(version, _)| version.project_id == project)
         .skip(offset as usize)
         .take(usize::from(PAGE_SIZE) + 1)
-        .map(|(version, cloud_downloads)| VersionSummary {
+        .map(|(version, external_downloads)| VersionSummary {
             id: version.id,
             project_id: version.project_id,
             number: version.version_number,
@@ -113,7 +113,7 @@ async fn versions(
             game_versions: version.game_versions,
             loaders: version.loaders,
             files: Vec::new(),
-            cloud_downloads,
+            external_downloads,
         })
         .collect::<Vec<_>>();
     let next = if items.len() > usize::from(PAGE_SIZE) {

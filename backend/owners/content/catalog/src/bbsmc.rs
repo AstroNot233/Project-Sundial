@@ -1,4 +1,4 @@
-//! Public BBSMC modpack lookups and cloud download links.
+//! Public BBSMC modpack lookups and browser download links.
 
 use std::collections::HashSet;
 
@@ -76,28 +76,29 @@ impl Catalog {
     }
 }
 
-/// Known cloud drives linked from BBSMC modpack versions.
-#[derive(Clone, Copy)]
-pub enum CloudDrive {
+/// The site the browser opens for a BBSMC modpack download.
+#[derive(Clone)]
+pub enum DownloadSite {
     Baidu,
     Quark,
     Xunlei,
+    BbsMcCdn(String),
 }
 
-/// A validated HTTPS share URL and the cloud drive that owns it.
+/// A validated HTTPS link for downloading the archive in a browser.
 #[derive(Clone)]
-pub struct CloudDownload {
+pub struct ExternalDownload {
     url: Url,
-    drive: CloudDrive,
+    site: DownloadSite,
 }
 
-impl CloudDownload {
+impl ExternalDownload {
     pub fn url(&self) -> &Url {
         &self.url
     }
 
-    pub fn drive(&self) -> CloudDrive {
-        self.drive
+    pub fn site(&self) -> &DownloadSite {
+        &self.site
     }
 }
 
@@ -106,9 +107,10 @@ pub struct ModpackVersion {
     #[serde(flatten)]
     version: VersionMetadata,
     disk_urls: Option<Vec<DiskUrl>>,
+    files: Option<Vec<ArchiveFile>>,
 }
 
-/// Release metadata used by Discovery. BBSMC file records are ignored on decode.
+/// Release metadata used by Discovery.
 #[derive(Deserialize)]
 #[non_exhaustive]
 pub struct VersionMetadata {
@@ -126,22 +128,68 @@ struct DiskUrl {
     url: String,
 }
 
+#[derive(Deserialize)]
+struct ArchiveFile {
+    filename: Option<String>,
+    url: Option<String>,
+}
+
 impl ModpackVersion {
-    /// Cloud shares are deduplicated and kept in the order provided by BBSMC.
-    pub fn into_parts(self) -> (VersionMetadata, Vec<CloudDownload>) {
+    /// Download links preserve the published order within each source and omit duplicates.
+    pub fn into_parts(self) -> (VersionMetadata, Vec<ExternalDownload>) {
+        let version = self.version;
         let mut seen = HashSet::new();
         let downloads = self
             .disk_urls
             .unwrap_or_default()
             .into_iter()
             .filter_map(|entry| cloud_download(&entry.url))
+            .chain(
+                self.files
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(|file| cdn_download(file, &version)),
+            )
             .filter(|entry| seen.insert(entry.url.clone()))
             .collect();
-        (self.version, downloads)
+        (version, downloads)
     }
 }
 
-fn cloud_download(value: &str) -> Option<CloudDownload> {
+fn cdn_download(file: ArchiveFile, version: &VersionMetadata) -> Option<ExternalDownload> {
+    let name = file.filename?;
+    let (_, extension) = name.rsplit_once('.')?;
+    if name.contains(['/', '\\'])
+        || name.chars().any(char::is_control)
+        || !["mrpack", "zip"]
+            .iter()
+            .any(|allowed| extension.eq_ignore_ascii_case(allowed))
+    {
+        return None;
+    }
+    let url = https_url(file.url.as_deref()?)?;
+    let mut segments = url.path_segments()?;
+    if url.host_str()? != "cdn.bbsmc.net"
+        || !segments.by_ref().take(5).eq([
+            "bbsmc",
+            "data",
+            version.project_id.as_str(),
+            "versions",
+            version.id.as_str(),
+        ])
+    {
+        return None;
+    }
+    let (_, suffix) = segments.next()?.rsplit_once('.')?;
+    (segments.next().is_none() && extension.eq_ignore_ascii_case(suffix)).then_some(
+        ExternalDownload {
+            url,
+            site: DownloadSite::BbsMcCdn(name),
+        },
+    )
+}
+
+fn https_url(value: &str) -> Option<Url> {
     let url = Url::parse(value).ok()?;
     if url.scheme() != "https"
         || url.port().is_some()
@@ -150,13 +198,18 @@ fn cloud_download(value: &str) -> Option<CloudDownload> {
     {
         return None;
     }
-    let drive = match url.host_str()? {
-        "pan.baidu.com" => CloudDrive::Baidu,
-        "pan.quark.cn" => CloudDrive::Quark,
-        "pan.xunlei.com" => CloudDrive::Xunlei,
+    Some(url)
+}
+
+fn cloud_download(value: &str) -> Option<ExternalDownload> {
+    let url = https_url(value)?;
+    let site = match url.host_str()? {
+        "pan.baidu.com" => DownloadSite::Baidu,
+        "pan.quark.cn" => DownloadSite::Quark,
+        "pan.xunlei.com" => DownloadSite::Xunlei,
         _ => return None,
     };
-    Some(CloudDownload { url, drive })
+    Some(ExternalDownload { url, site })
 }
 
 fn endpoint(segments: &[&str]) -> Result<Url, String> {
