@@ -3,21 +3,24 @@
 
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    AnyElement, Context, DesignIcon, IconName, IntoElement, ListRowKind, TagKind, Window, div,
-    filter_button, h_flex, launch_button, list_actions, list_art, list_game_version,
-    list_group_header, list_group_toggle, list_icon_button, list_loader, list_meta, list_meta_line,
-    list_primary, list_row, list_section_label, list_title, primary_button, search_input,
-    secondary_button, tag, toolbar_divider, toolbar_surface, v_flex,
+    AnyElement, App, Context, DesignIcon, Entity, IconName, InputState, IntoElement, ListRowKind,
+    TagKind, Window, div, filter_button, h_flex, launch_button, list_actions, list_art,
+    list_game_version, list_group_header, list_group_toggle, list_icon_button, list_loader,
+    list_meta, list_meta_line, list_primary, list_row, list_section_label, list_title,
+    primary_button, search_input, secondary_button, tag, toolbar_divider, toolbar_surface, v_flex,
 };
 
-use super::{ComponentPreview, preview_group, tr};
+use super::{ComponentPreview, preview_group, preview_input, tr};
 
 mod cards;
 mod cart;
 mod content;
 
-/// Selection and toggle state of the list examples.
+/// Retained editors, selections and toggles for the list examples.
 pub(super) struct ListPreview {
+    library_search: Entity<InputState>,
+    content_search: Entity<InputState>,
+    cart_search: Entity<InputState>,
     selected_row: usize,
     group_expanded: bool,
     content_enabled: [bool; 3],
@@ -25,9 +28,12 @@ pub(super) struct ListPreview {
     resources_added: [bool; 2],
 }
 
-impl Default for ListPreview {
-    fn default() -> Self {
+impl ListPreview {
+    pub(super) fn new(window: &mut Window, cx: &mut App) -> Self {
         Self {
+            library_search: preview_input("component-preview.compact-search", window, cx),
+            content_search: preview_input("component-preview.input", window, cx),
+            cart_search: preview_input("component-preview.compact-search", window, cx),
             selected_row: 1,
             group_expanded: true,
             content_enabled: [true, true, false],
@@ -135,7 +141,7 @@ impl ComponentPreview {
             .child(
                 h_flex()
                     .gap_2p5()
-                    .child(search_input(&self.compact_input, false, false, cx).flex_1())
+                    .child(search_input(&self.lists.library_search, false, false, cx).flex_1())
                     .child(
                         secondary_button("preview-new-group", false, cx)
                             .icon(DesignIcon::FolderPlus)
