@@ -159,6 +159,27 @@ impl Mirrors {
     }
 }
 
+pub(super) async fn fetch_alternate<T, E>(
+    original: &str,
+    mirror: Option<DownloadMirror>,
+    fetch: impl AsyncFn(&str) -> Result<T, E>,
+) -> Result<T, E> {
+    let Some(mirror) = mirror else {
+        return fetch(original).await;
+    };
+    if mirror.preferred {
+        return match fetch(&mirror.url).await {
+            Ok(value) => Ok(value),
+            Err(_) => fetch(original).await,
+        };
+    }
+    let original = fetch(original).await;
+    match original {
+        Ok(_) => original,
+        Err(_) => fetch(&mirror.url).await.or(original),
+    }
+}
+
 fn mirror_path(url: &Url, host: &str) -> Option<(Mirror, String)> {
     if !(url.scheme() == "https" || allows_legacy_http_scheme(url.scheme()))
         || url.port().is_some()

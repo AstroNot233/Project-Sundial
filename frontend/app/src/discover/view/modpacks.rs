@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use axlauncher_core::desktop::{
-    content_catalog::{ProjectKind, ProjectSummary, ReleaseChannel, VersionSummary},
+    content_catalog::{ProjectKind, ProjectSummary, Provider, ReleaseChannel, VersionSummary},
     instance_model::InstanceId,
 };
 use axlauncher_ui::prelude::*;
@@ -13,7 +13,7 @@ use axlauncher_ui::{
 
 use crate::{
     i18n::{interpolate, tr},
-    modpacks::catalog_install::CatalogProject,
+    modpacks::catalog_versions::CatalogProject,
 };
 
 use super::super::DiscoverEvent;
@@ -52,12 +52,6 @@ impl Discover {
         version: Option<&VersionSummary>,
         cx: &Context<'_, Self>,
     ) -> Button {
-        let pack = CatalogProject {
-            provider: self.provider,
-            project_id: project.id.clone(),
-            preferred: version.cloned(),
-            name: primary_name(project, cx).to_owned(),
-        };
         let id = ElementId::Name(
             match version {
                 Some(entry) => format!("catalog-install-pack-version:{}", entry.id),
@@ -65,6 +59,16 @@ impl Discover {
             }
             .into(),
         );
+        let name = primary_name(project, cx).to_owned();
+        let pack = CatalogProject {
+            provider: self.provider,
+            project_id: project.id.clone(),
+            preferred: version.cloned(),
+            name,
+        };
+        if self.provider == Provider::BbsMc {
+            return self.bbsmc_download_button(id, pack, cx);
+        }
         compact_secondary_button(id, self.paths.is_none(), cx)
             .label(tr(cx, "modpack-install.open"))
             .on_click(cx.listener(move |_, _, _, cx| {

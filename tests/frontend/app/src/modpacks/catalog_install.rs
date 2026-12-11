@@ -4,8 +4,8 @@
 use std::{cell::Cell, collections::BTreeSet};
 
 use axlauncher_core::desktop::{
-    bootstrap::modpack_client, events::DesktopLifecycle, instance_model::InstanceRoot,
-    settings::LauncherLanguage,
+    bootstrap::modpack_client, content_catalog::Provider, events::DesktopLifecycle,
+    instance_model::InstanceRoot, settings::LauncherLanguage,
 };
 use axlauncher_storage::DataDir;
 use axlauncher_ui::{

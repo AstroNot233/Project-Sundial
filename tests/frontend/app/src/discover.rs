@@ -58,7 +58,7 @@ fn match_input_is_validated_for_the_selected_provider() {
 #[test]
 fn search_starts_on_the_first_page_with_the_selected_type_and_sort() {
     let selected_kind = Some(ProjectKind::ResourcePack);
-    for provider in PROVIDERS {
+    for provider in [Provider::Modrinth, Provider::CurseForge] {
         for selected in sort_options(provider).filter_map(|(sort, _)| sort) {
             assert!(matches!(
                 query_for(provider, Mode::Search, "sodium", selected_kind, Some(selected)),
@@ -74,10 +74,20 @@ fn search_starts_on_the_first_page_with_the_selected_type_and_sort() {
 }
 
 #[test]
+fn bbsmc_supports_modpack_browsing_without_file_matching() {
+    assert_eq!(
+        ProjectKind::for_provider(Provider::BbsMc).collect::<Vec<_>>(),
+        [ProjectKind::Modpack]
+    );
+    assert!(query_for(Provider::BbsMc, Mode::Match, "123", None, None).is_err());
+}
+
+#[test]
 fn automatic_sort_uses_downloads_for_browsing_and_provider_relevance_for_keywords() {
     for (provider, keyword_sort) in [
         (Provider::Modrinth, SearchSort::Relevance),
         (Provider::CurseForge, SearchSort::Featured),
+        (Provider::BbsMc, SearchSort::Relevance),
     ] {
         for (input, expected_term, expected_sort) in [
             ("", "", SearchSort::Downloads),

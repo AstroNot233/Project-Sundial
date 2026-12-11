@@ -48,6 +48,7 @@ impl ProjectKind {
         KINDS.into_iter().filter(move |kind| match provider {
             Provider::Modrinth => kind.modrinth_type().is_some(),
             Provider::CurseForge => true,
+            Provider::BbsMc => *kind == Self::Modpack,
         })
     }
 

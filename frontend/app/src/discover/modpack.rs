@@ -5,7 +5,7 @@ use axlauncher_core::desktop::instance_model::InstanceId;
 use axlauncher_ui::{App, Context, EventEmitter};
 
 use super::{Discover, Output, ProjectKind, Provider};
-use crate::modpacks::catalog_install::CatalogProject;
+use crate::modpacks::catalog_versions::CatalogProject;
 
 pub(crate) enum DiscoverEvent {
     OpenModpackInstall(Box<CatalogProject>),

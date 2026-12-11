@@ -27,7 +27,7 @@ fn automatic_sort(provider: Provider, term: &str) -> SearchSort {
         return SearchSort::Downloads;
     }
     match provider {
-        Provider::Modrinth => SearchSort::Relevance,
+        Provider::Modrinth | Provider::BbsMc => SearchSort::Relevance,
         Provider::CurseForge => SearchSort::Featured,
     }
 }
@@ -56,6 +56,7 @@ pub(super) fn query_for(
         Mode::Match => Query::match_file(provider, value).map_err(|error| match error {
             MatchInputError::Sha1 => "discover.invalid-sha1",
             MatchInputError::Fingerprint => "discover.invalid-fingerprint",
+            MatchInputError::Unsupported => "discover.match-unavailable",
         }),
     }
 }

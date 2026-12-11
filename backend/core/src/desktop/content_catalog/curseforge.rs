@@ -267,6 +267,7 @@ fn version_summary(file: File) -> VersionSummary {
         game_versions: file.game_versions,
         loaders,
         files: vec![download],
+        external_downloads: Vec::new(),
     }
 }
 

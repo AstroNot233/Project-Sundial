@@ -13,7 +13,7 @@ use axlauncher_ui::{
     search_input, secondary_button, toolbar_divider, toolbar_surface,
 };
 
-use super::{Discover, MODES, Mode, PROVIDERS, Provider, SearchSort, sort_options, tr};
+use super::{Discover, Mode, PROVIDERS, Provider, SearchSort, sort_options, tr};
 
 /// Horizontal inset of the catalog toolbar.
 const TOOLBAR_INSET: axlauncher_ui::Pixels = axlauncher_ui::px(24.);
@@ -53,11 +53,15 @@ impl Discover {
         if let Some(destinations) = self.render_destinations(cx) {
             return destinations;
         }
-        compact_select(&self.kind_picker, self.mode == Mode::Match, cx)
-            .id("catalog-kind")
-            .accessibility_label(tr(cx, "discover.kind.label"))
-            .min_w(KIND_WIDTH)
-            .into_any_element()
+        compact_select(
+            &self.kind_picker,
+            self.mode == Mode::Match || self.provider == Provider::BbsMc,
+            cx,
+        )
+        .id("catalog-kind")
+        .accessibility_label(tr(cx, "discover.kind.label"))
+        .min_w(KIND_WIDTH)
+        .into_any_element()
     }
 
     fn render_refinements(&self, cx: &Context<'_, Self>) -> AnyElement {
@@ -88,12 +92,13 @@ impl Discover {
     }
 
     fn mode_tabs(&self, cx: &Context<'_, Self>) -> QuietTabs {
-        let selected = MODES
+        let selected = self
+            .modes()
             .iter()
             .position(|mode| *mode == self.mode)
             .unwrap_or(0);
         let mut tabs = QuietTabs::segmented("catalog-mode");
-        for mode in MODES {
+        for mode in self.modes() {
             tabs = tabs.tab(None, tr(cx, mode.label()));
         }
         tabs.selected_index(selected)
@@ -104,6 +109,7 @@ impl Discover {
         let current = provider_label(self.provider);
         let source = tr(cx, "discover.source");
         let selected = self.provider;
+        let providers = PROVIDERS.map(|provider| self.supports_provider(provider));
         let select: Rc<IndexSelection> = Rc::new(cx.listener(Self::select_provider));
         quiet_dropdown(
             filter_button("catalog-source", IconName::ChevronDown, cx)
@@ -111,7 +117,7 @@ impl Discover {
                 .accessibility_label(format!("{source} · {current}")),
             Anchor::TopRight,
             false,
-            move |menu, _, cx| provider_menu(menu, selected, &select, cx),
+            move |menu, _, cx| provider_menu(menu, selected, providers, &select, cx),
         )
     }
 
@@ -163,6 +169,7 @@ impl Discover {
             (Mode::Project, _) => "discover.project-key",
             (Mode::Match, Provider::Modrinth) => "discover.sha1",
             (Mode::Match, Provider::CurseForge) => "discover.fingerprint",
+            (Mode::Match, Provider::BbsMc) => "discover.search-terms",
         }
     }
 }
@@ -171,17 +178,22 @@ pub(crate) fn provider_label(provider: Provider) -> &'static str {
     match provider {
         Provider::Modrinth => "Modrinth",
         Provider::CurseForge => "CurseForge",
+        Provider::BbsMc => "BBSMC",
     }
 }
 
 fn provider_menu(
     mut menu: QuietMenu,
     selected: Provider,
+    providers: [bool; PROVIDERS.len()],
     select: &Rc<IndexSelection>,
     cx: &App,
 ) -> QuietMenu {
     menu = menu.section(tr(cx, "discover.source"));
     for (index, provider) in PROVIDERS.into_iter().enumerate() {
+        if !providers[index] {
+            continue;
+        }
         let select = select.clone();
         let item = QuietMenuItem::new(provider_label(provider)).checked(provider == selected);
         menu = menu.item(item.on_click(move |window, cx| select(&index, window, cx)));
