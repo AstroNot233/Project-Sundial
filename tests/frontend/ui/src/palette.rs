@@ -6,7 +6,7 @@ use crate::{Rgba, rgb};
 use gpui_kit::component::try_parse_color;
 
 #[test]
-fn config_applies_design_colors_to_native_controls_in_both_modes() {
+fn config_applies_the_platform_font_and_palette_in_both_modes() {
     for (palette, primary, secondary, selected_tab) in [
         (Palette::Dark, 0xF066A4, 0x3F4259, 0x1F212E),
         (Palette::Light, 0xD6538C, 0xFFFFFF, 0xE3E6EA),
@@ -16,6 +16,12 @@ fn config_applies_design_colors_to_native_controls_in_both_modes() {
         let mut theme = Theme::default();
         theme.apply_config(&Rc::new(palette.configure(&base)));
         assert_eq!(theme.is_dark(), palette == Palette::Dark);
+        let expected_font = if cfg!(target_os = "linux") {
+            "Noto Sans SC"
+        } else {
+            ".SystemUIFont"
+        };
+        assert_eq!(theme.font_family.as_str(), expected_font);
         assert_eq!(theme.tokens.primary.color, rgb(primary).into());
         assert_eq!(
             theme.tokens.button_primary.color,
