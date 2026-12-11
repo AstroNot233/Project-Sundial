@@ -151,7 +151,7 @@ impl ComponentPreview {
             .child(
                 h_flex()
                     .gap_2()
-                    .child(search_input(&self.input, false, false, cx).flex_1())
+                    .child(search_input(&self.lists.content_search, false, false, cx).flex_1())
                     .child(
                         tonal_button("preview-browse-content", false, cx)
                             .icon(DesignIcon::Compass)

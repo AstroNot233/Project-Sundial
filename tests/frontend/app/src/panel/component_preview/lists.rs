@@ -2,12 +2,45 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use axlauncher_ui::{
-    AppContext, Context, InteractiveElement, IntoElement, ListColumn, ListRowKind, Palette,
-    ParentElement, Render, Styled, Window, WindowOptions, kit, list_actions, list_art, list_cell,
-    list_header, list_header_cell, list_meta, list_primary, list_row, list_title, list_version, px,
-    v_flex,
+    AppContext, Context, ElementId, InteractiveElement, IntoElement, ListColumn, ListRowKind,
+    Palette, ParentElement, Render, Role, Styled, Window, WindowOptions, accessibility_snapshots,
+    kit, list_actions, list_art, list_cell, list_header, list_header_cell, list_meta, list_primary,
+    list_row, list_title, list_version, px, v_flex,
 };
 use gpui::{TestAppContext, VisualTestContext, size};
+
+use super::{ComponentPreview, tr};
+
+#[test]
+fn list_search_fields_expose_distinct_accessible_editors() -> gpui::Result<()> {
+    let app = TestAppContext::single();
+    let (handle, _) = app.update(|cx| {
+        kit::init(cx);
+        kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| ComponentPreview::new(window, cx))
+        })
+    })?;
+    let mut window = VisualTestContext::from_window(handle, &app);
+    window.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        let lists = ElementId::from("component-preview.lists");
+        let nodes = accessibility_snapshots(window);
+        let mut labels: Vec<_> = nodes
+            .iter()
+            .filter(|node| node.role() == Some(Role::TextInput) && node.path().contains(&lists))
+            .map(|node| node.label())
+            .collect();
+        let instances = Some(tr(cx, "component-preview.compact-search"));
+        let projects = Some(tr(cx, "component-preview.input"));
+        let mut expected = [instances, projects, instances];
+        labels.sort_unstable();
+        expected.sort_unstable();
+        assert_eq!(labels, expected);
+    });
+    app.quit();
+    Ok(())
+}
 
 struct ContentList;
 
