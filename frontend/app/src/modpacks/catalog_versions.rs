@@ -2,24 +2,39 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use axlauncher_core::desktop::{
-    content_catalog::{Lookup, Page, PageCursor, Query, ReleaseChannel, VersionSummary},
+    bootstrap::DataRoot,
+    content_catalog::{Lookup, Page, PageCursor, Provider, Query, ReleaseChannel, VersionSummary},
     discovery::lookup,
+    events::DesktopEvents,
     modpacks::ModpackClient,
 };
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    Anchor, AnyElement, App, AsyncApp, Context, Div, QuietMenu, QuietMenuItem, WeakEntity,
-    cart_field_trigger, compact_secondary_button, quiet_dropdown, v_flex,
+    Anchor, AnyElement, App, AsyncApp, Context, Div, ElementId, IntoElement, NoteTone, QuietMenu,
+    QuietMenuItem, Render, WeakEntity, Window, cart_field, cart_field_trigger, cart_note,
+    compact_secondary_button, quiet_dropdown, v_flex,
 };
 use futures::channel::oneshot;
 
-use super::{CatalogForm, CatalogProject, error_note};
 use crate::i18n::{interpolate, tr};
 
 /// Keeps the version list usable inside a compact desktop window.
 const VERSION_MENU_HEIGHT: axlauncher_ui::Rems = axlauncher_ui::rems(22.5);
 
-pub(super) struct Versions {
+#[derive(Clone)]
+pub(crate) struct CatalogProject {
+    pub(crate) provider: Provider,
+    pub(crate) project_id: String,
+    pub(crate) name: String,
+    pub(crate) preferred: Option<VersionSummary>,
+}
+
+/// Version selection and paged lookup for catalog install and download dialogs.
+pub(crate) struct CatalogVersions {
+    provider: Provider,
+    project_id: String,
+    paths: Option<DataRoot>,
+    events: DesktopEvents,
     entries: Vec<VersionSummary>,
     selected: Option<String>,
     preferred: Option<String>,
@@ -29,15 +44,24 @@ pub(super) struct Versions {
     request: Option<oneshot::Sender<()>>,
 }
 
-impl Versions {
-    pub(super) fn new(project: &CatalogProject) -> Self {
-        let preferred = project.preferred.clone().filter(|version| {
-            version.project_id == project.project_id
-                && ModpackClient::can_install_version(project.provider, version)
-        });
+impl CatalogVersions {
+    pub(crate) fn new(
+        project: &CatalogProject,
+        paths: Option<DataRoot>,
+        events: DesktopEvents,
+    ) -> Self {
+        let preferred = project
+            .preferred
+            .as_ref()
+            .filter(|version| accepts_version(project.provider, &project.project_id, version))
+            .cloned();
         let selected = preferred.as_ref().map(|version| version.id.clone());
         let preferred_id = project.preferred.as_ref().map(|version| version.id.clone());
         Self {
+            provider: project.provider,
+            project_id: project.project_id.clone(),
+            paths,
+            events,
             entries: preferred.into_iter().collect(),
             explicit: selected.is_some(),
             selected,
@@ -48,37 +72,20 @@ impl Versions {
         }
     }
 
-    pub(super) fn selected(&self) -> Option<&VersionSummary> {
+    pub(crate) fn selected(&self) -> Option<&VersionSummary> {
         self.entries
             .iter()
             .find(|version| self.selected.as_ref() == Some(&version.id))
     }
 
-    fn begin(
-        &mut self,
-        cursor: Option<PageCursor>,
-        project: &CatalogProject,
-    ) -> Option<(Query, oneshot::Receiver<()>)> {
-        if self.request.is_some() {
-            return None;
-        }
-        let (sender, canceled) = oneshot::channel();
-        self.request = Some(sender);
-        self.error = None;
-        let query = Query::Versions {
-            project_id: project.project_id.clone(),
-            cursor,
-        };
-        Some((query, canceled))
-    }
-
-    fn finish(&mut self, result: Result<Lookup, String>, project: &CatalogProject, cx: &App) {
+    fn finish(&mut self, result: Result<Lookup, String>, cx: &mut Context<'_, Self>) {
         self.request = None;
         match result {
-            Ok(Lookup::Versions(page)) => self.append(page, project),
+            Ok(Lookup::Versions(page)) => self.append(page),
             Err(error) => self.error = Some(error),
             _ => self.error = Some(tr(cx, "discover.invalid-result").into()),
         }
+        cx.refresh_windows();
     }
 
     fn select(&mut self, version: &str) -> bool {
@@ -126,20 +133,17 @@ impl Versions {
         }
         if let Some(error) = &self.error {
             let text = interpolate(tr(cx, "modpack-install.load-failed"), &[("reason", error)]);
-            return Some(Footer::Retry(text, self.next.clone()));
+            return Some(Footer::Retry(text));
         }
-        if let Some(next) = &self.next {
-            return Some(Footer::More(next.clone()));
+        if self.next.is_some() {
+            return Some(Footer::More);
         }
         (self.request.is_none() && self.entries.is_empty()).then_some(Footer::Empty)
     }
 
-    fn append(&mut self, page: Page<VersionSummary>, project: &CatalogProject) {
-        for version in page.items.into_iter().filter(|entry| {
-            entry.project_id == project.project_id
-                && ModpackClient::can_install_version(project.provider, entry)
-        }) {
-            self.push(version);
+    fn append(&mut self, page: Page<VersionSummary>) {
+        for version in page.items {
+            self.push_version(version);
         }
         self.next = page.next;
         if !self.explicit {
@@ -147,22 +151,29 @@ impl Versions {
                 .entries
                 .iter()
                 .find(|version| self.preferred.as_ref() == Some(&version.id));
-            let stable = self
-                .entries
-                .iter()
-                .find(|version| version.channel == Some(ReleaseChannel::Release));
+            let recommended = self.entries.iter().find(|version| match self.provider {
+                Provider::BbsMc => !version.external_downloads().is_empty(),
+                _ => version.channel == Some(ReleaseChannel::Release),
+            });
             self.selected = preferred
-                .or(stable)
+                .or(recommended)
                 .or(self.entries.first())
                 .map(|version| version.id.clone());
         }
     }
 
-    fn push(&mut self, version: VersionSummary) {
-        if !self.entries.iter().any(|entry| entry.id == version.id) {
+    fn push_version(&mut self, version: VersionSummary) {
+        if accepts_version(self.provider, &self.project_id, &version)
+            && !self.entries.iter().any(|entry| entry.id == version.id)
+        {
             self.entries.push(version);
         }
     }
+}
+
+fn accepts_version(provider: Provider, project_id: &str, version: &VersionSummary) -> bool {
+    version.project_id == project_id
+        && (provider == Provider::BbsMc || ModpackClient::can_install_version(provider, version))
 }
 
 struct VersionChoice {
@@ -174,42 +185,43 @@ struct VersionChoice {
 
 enum Footer {
     Loading,
-    Retry(String, Option<PageCursor>),
-    More(PageCursor),
+    Retry(String),
+    More,
     Empty,
 }
 
-impl CatalogForm {
-    pub(super) fn load_versions(&mut self, cursor: Option<PageCursor>, cx: &mut Context<'_, Self>) {
-        let Some((query, canceled)) = self.versions.begin(cursor, &self.project) else {
+impl CatalogVersions {
+    pub(crate) fn load(&mut self, cx: &mut Context<'_, Self>) {
+        if self.request.is_some() {
             return;
-        };
+        }
+        let (sender, canceled) = oneshot::channel();
+        self.request = Some(sender);
+        self.error = None;
         let reply = lookup(
             &self.events,
-            Some(self.paths.clone()),
-            self.project.provider,
-            query,
+            self.paths.clone(),
+            self.provider,
+            Query::Versions {
+                project_id: self.project_id.clone(),
+                cursor: self.next.clone(),
+            },
             async move {
                 match canceled.await {
                     Ok(()) | Err(oneshot::Canceled) => (),
                 }
             },
         );
-        cx.spawn(async move |form, cx| {
+        cx.spawn(async move |view, cx| {
             let result = reply.await.map_err(|error| error.to_string());
-            Self::apply_versions(form, result, cx);
+            Self::apply_versions(view, result, cx);
         })
         .detach();
         cx.refresh_windows();
     }
 
-    fn finish_versions(&mut self, result: Result<Lookup, String>, cx: &mut Context<'_, Self>) {
-        self.versions.finish(result, &self.project, cx);
-        cx.refresh_windows();
-    }
-
-    pub(super) fn version_picker(&self, cx: &Context<'_, Self>) -> AnyElement {
-        let (trigger, choices) = self.versions.picker(cx);
+    fn version_picker(&self, cx: &Context<'_, Self>) -> AnyElement {
+        let (trigger, choices) = self.picker(cx);
         let disabled = choices.is_empty();
         let view = cx.entity().downgrade();
         quiet_dropdown(
@@ -226,43 +238,40 @@ impl CatalogForm {
         )
     }
 
-    pub(super) fn version_footer(&self, cx: &Context<'_, Self>) -> Option<Div> {
-        Some(match self.versions.footer(cx)? {
+    fn version_footer(&self, cx: &Context<'_, Self>) -> Option<Div> {
+        Some(match self.footer(cx)? {
             Footer::Loading => v_flex().child(axlauncher_ui::cart_note(
                 tr(cx, "discover.loading"),
                 axlauncher_ui::NoteTone::Muted,
                 None,
                 cx,
             )),
-            Footer::Retry(text, cursor) => v_flex()
+            Footer::Retry(text) => v_flex()
                 .gap_2()
                 .items_start()
-                .child(error_note(text, cx))
-                .child(Self::page_button("modpack-panel.retry", cursor, cx)),
-            Footer::More(cursor) => v_flex().items_start().child(Self::page_button(
-                "modpack-install.more",
-                Some(cursor),
+                .child(cart_note(text, NoteTone::Danger, None, cx))
+                .child(Self::page_button("modpack-panel.retry", cx)),
+            Footer::More => v_flex()
+                .items_start()
+                .child(Self::page_button("modpack-install.more", cx)),
+            Footer::Empty => v_flex().child(cart_note(
+                tr(cx, "discover.no-versions"),
+                NoteTone::Danger,
+                None,
                 cx,
             )),
-            Footer::Empty => {
-                v_flex().child(error_note(tr(cx, "discover.no-versions").to_owned(), cx))
-            }
         })
     }
 
-    fn page_button(
-        label: &'static str,
-        cursor: Option<PageCursor>,
-        cx: &Context<'_, Self>,
-    ) -> axlauncher_ui::Button {
+    fn page_button(label: &'static str, cx: &Context<'_, Self>) -> axlauncher_ui::Button {
         compact_secondary_button("modpack-install-load-versions", false, cx)
             .label(tr(cx, label))
-            .on_click(cx.listener(move |form, _, _, cx| form.load_versions(cursor.clone(), cx)))
+            .on_click(cx.listener(|view, _, _, cx| view.load(cx)))
     }
 
-    fn apply_versions(form: WeakEntity<Self>, result: Result<Lookup, String>, cx: &mut AsyncApp) {
-        if let Err(error) = form.update(cx, |form, cx| form.finish_versions(result, cx)) {
-            tracing::debug!(%error, "version lookup settled after the install form closed");
+    fn apply_versions(view: WeakEntity<Self>, result: Result<Lookup, String>, cx: &mut AsyncApp) {
+        if let Err(error) = view.update(cx, |view, cx| view.finish(result, cx)) {
+            tracing::debug!(%error, "version lookup settled after the catalog dialog closed");
         }
     }
 
@@ -275,6 +284,7 @@ impl CatalogForm {
             let (view, id) = (view.clone(), choice.id.clone());
             menu.item(
                 QuietMenuItem::new(choice.label.clone())
+                    .id(ElementId::Name(id.clone().into()))
                     .subtitle(choice.detail.clone())
                     .checked(choice.checked)
                     .on_click(move |_, cx| Self::select_version(&view, &id, cx)),
@@ -283,13 +293,26 @@ impl CatalogForm {
     }
 
     fn select_version(view: &WeakEntity<Self>, version: &str, cx: &mut App) {
-        match view.update(cx, |form, _| form.versions.select(version)) {
+        match view.update(cx, |view, _| view.select(version)) {
             Ok(true) => cx.refresh_windows(),
             Ok(false) => (),
             Err(error) => {
                 tracing::debug!(%error, "version picked after the modpack install dialog closed")
             }
         }
+    }
+}
+
+impl Render for CatalogVersions {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        v_flex()
+            .gap_3()
+            .child(cart_field(
+                tr(cx, "modpack-install.version"),
+                self.version_picker(cx),
+                cx,
+            ))
+            .children(self.version_footer(cx))
     }
 }
 

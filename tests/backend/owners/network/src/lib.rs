@@ -3,6 +3,12 @@
 
 use super::*;
 use std::cell::RefCell;
+use std::sync::Mutex;
+
+use axlauncher_network_spi::ServiceHost;
+use reqwest::dns::{Name, Resolve, Resolving};
+
+use super::mirrors::fetch_alternate;
 
 /// SHA-1 of the empty input, as `sha1sum` reports it.
 const EMPTY_SHA1: &str = "da39a3ee5e6b4b0d3255bfef95601890afd80709";
@@ -85,6 +91,51 @@ async fn buffered_fallback_checks_content_and_keeps_the_upstream_error_on_total_
     .await;
     assert_eq!(result, Ok(()));
     assert_eq!(calls.into_inner(), ["upstream"]);
+}
+
+#[tokio::test]
+async fn a_connection_failure_reaches_the_mirror_without_retrying_the_same_host() {
+    let upstream = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
+    let mirror = "bmclapi.example.invalid";
+    let resolver = Arc::new(FailingResolver::default());
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .dns_resolver(resolver.clone())
+        .timeout(METADATA_TIMEOUT)
+        .build()
+        .unwrap();
+    let mut network = ReqwestNetwork::new(client);
+    network.metadata_timeout = Some(METADATA_TIMEOUT);
+    network.mirrors = Some(Arc::new(mirrors::Mirrors::new(MirrorSettings {
+        hosts: MirrorHosts {
+            bmclapi: ServiceHost::parse(mirror),
+            ..MirrorHosts::default()
+        },
+        ..MirrorSettings::default()
+    })));
+    assert!(
+        !network
+            .alternate(upstream, FetchKind::Metadata)
+            .unwrap()
+            .preferred
+    );
+    assert!(network.fetch(upstream).await.is_err());
+    assert_eq!(
+        resolver.hosts.lock().unwrap().as_slice(),
+        ["piston-meta.mojang.com", mirror]
+    );
+}
+
+#[derive(Default)]
+struct FailingResolver {
+    hosts: Mutex<Vec<String>>,
+}
+
+impl Resolve for FailingResolver {
+    fn resolve(&self, host: Name) -> Resolving {
+        self.hosts.lock().unwrap().push(host.as_str().to_owned());
+        Box::pin(async { Err(io::Error::from(io::ErrorKind::NotFound).into()) })
+    }
 }
 
 #[tokio::test]

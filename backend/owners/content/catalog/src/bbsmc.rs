@@ -10,6 +10,7 @@ use serde::{Deserialize, de::DeserializeOwned};
 use url::Url;
 
 const API_ORIGIN: &str = "https://api.bbsmc.net/";
+const MODPACK_NOT_FOUND: &str = "BBSMC modpack not found.";
 const USER_AGENT: &str = concat!(
     "Axolotl-Launcher/",
     env!("CARGO_PKG_VERSION"),
@@ -35,19 +36,19 @@ impl Catalog {
         }]);
         let url = super::modrinth::v2_search_url(&endpoint(&[])?, search)
             .map_err(|_| "Invalid BBSMC search.".to_owned())?;
-        self.get(url).await
+        self.get(url, lookup_error).await
     }
 
     /// Resolves a project ID or slug to a BBSMC modpack.
     pub async fn modpack(&self, key: &ProjectKey) -> Result<Project, String> {
         let url = endpoint(&["v2", "project", key.as_str()])?;
-        let project: Project = self.get(url).await?;
+        let project: Project = self.get(url, modpack_lookup_error).await?;
         if project.project_type == "modpack"
             && (project.id == key.as_str() || project.slug.eq_ignore_ascii_case(key.as_str()))
         {
             Ok(project)
         } else {
-            Err("BBSMC modpack not found.".into())
+            Err(MODPACK_NOT_FOUND.into())
         }
     }
 
@@ -57,19 +58,23 @@ impl Catalog {
         // BBSMC can apply its limit before sorting by publication date.
         url.query_pairs_mut()
             .append_pair("include_changelog", "false");
-        self.get(url).await
+        self.get(url, lookup_error).await
     }
 
-    async fn get<T: DeserializeOwned>(&self, url: Url) -> Result<T, String> {
+    async fn get<T: DeserializeOwned>(
+        &self,
+        url: Url,
+        map_error: fn(MetadataError) -> String,
+    ) -> Result<T, String> {
         let (_, response) = self
             .0
             .send(MetadataMethod::Get, url, "application/json")
             .await
-            .map_err(lookup_error)?;
-        let body = match response.map_err(lookup_error)? {
+            .map_err(map_error)?;
+        let body = match response.map_err(map_error)? {
             MetadataResponse::Body(body) => body,
             MetadataResponse::Redirect { status, .. } => {
-                return Err(lookup_error(MetadataError::Http(status)));
+                return Err(map_error(MetadataError::Http(status)));
             }
         };
         serde_json::from_slice(&body).map_err(|_| "BBSMC returned an invalid response.".into())
@@ -222,9 +227,15 @@ fn endpoint(segments: &[&str]) -> Result<Url, String> {
     Ok(url)
 }
 
+fn modpack_lookup_error(error: MetadataError) -> String {
+    match error {
+        MetadataError::Http(404) => MODPACK_NOT_FOUND.into(),
+        _ => lookup_error(error),
+    }
+}
+
 fn lookup_error(error: MetadataError) -> String {
     match error {
-        MetadataError::Http(404) => "BBSMC modpack not found.".into(),
         MetadataError::Http(status) => format!("BBSMC returned HTTP {status}."),
         MetadataError::Timeout => "The BBSMC request timed out.".into(),
         MetadataError::Transport => "Could not reach BBSMC.".into(),

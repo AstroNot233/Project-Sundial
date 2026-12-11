@@ -1,4 +1,11 @@
-use super::{DownloadSite, ModpackVersion};
+use super::{DownloadSite, MetadataError, ModpackVersion, lookup_error, modpack_lookup_error};
+
+#[test]
+fn only_a_project_lookup_maps_404_to_a_missing_modpack() {
+    let not_found = MetadataError::Http(404);
+    assert_eq!(lookup_error(not_found), "BBSMC returned HTTP 404.");
+    assert_eq!(modpack_lookup_error(not_found), "BBSMC modpack not found.");
+}
 
 #[test]
 fn cdn_and_cloud_downloads_share_the_same_browser_choices() {

@@ -15,7 +15,8 @@ use super::RootView;
 use crate::i18n::{interpolate, tr};
 use crate::modpacks::attempts::AttemptOrigin;
 use crate::modpacks::{
-    catalog_install::{CatalogInstall, CatalogProject, InstallLocation, open_catalog_install},
+    catalog_install::{CatalogInstall, InstallLocation, open_catalog_install},
+    catalog_versions::CatalogProject,
     install_folder::{self, TakenFolders},
 };
 

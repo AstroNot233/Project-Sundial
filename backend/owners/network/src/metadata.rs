@@ -16,7 +16,10 @@ const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
 const DEFAULT_COOLDOWN_SECONDS: u32 = 60;
 
 /// A metadata client that does not redirect, use mirrors, or send credentials.
-pub struct MetadataHttp(Client);
+pub struct MetadataHttp {
+    client: Client,
+    request_timeout: Option<Duration>,
+}
 
 pub enum MetadataMethod {
     Get,
@@ -46,13 +49,19 @@ impl MetadataHttp {
             .timeout(REQUEST_TIMEOUT)
             .user_agent(user_agent)
             .build()
-            .map(Self)
+            .map(|client| Self {
+                client,
+                request_timeout: Some(REQUEST_TIMEOUT),
+            })
             .map_err(|_| MetadataError::Transport)
     }
 
     /// Supplies a preconfigured HTTP client, for example for loopback tests.
     pub fn new(client: Client) -> Self {
-        Self(client)
+        Self {
+            client,
+            request_timeout: None,
+        }
     }
 
     /// An exhausted rate window can accompany an unsuccessful or incomplete response.
@@ -87,15 +96,15 @@ impl MetadataHttp {
         accept: &'static str,
     ) -> Result<(Option<u32>, Result<MetadataResponse, MetadataError>), MetadataError> {
         let request = match method {
-            MetadataMethod::Get => self.0.get(url),
-            MetadataMethod::Head => self.0.head(url),
+            MetadataMethod::Get => self.client.get(url),
+            MetadataMethod::Head => self.client.head(url),
             MetadataMethod::PostJson(body) => self
-                .0
+                .client
                 .post(url)
                 .header(CONTENT_TYPE, "application/json")
                 .body(body),
         };
-        let response = send_api_request(request.header(ACCEPT, accept), REQUEST_TIMEOUT)
+        let response = send_api_request(request.header(ACCEPT, accept), self.request_timeout)
             .await
             .map_err(request_error)?;
         let status = response.status();
@@ -104,18 +113,20 @@ impl MetadataHttp {
     }
 }
 
-/// API reads can reconnect once using the time left in the client's request budget.
+/// API reads can reconnect once when their effective request budget is known.
 pub(super) async fn send_api_request(
     request: RequestBuilder,
-    request_timeout: Duration,
+    default_timeout: Option<Duration>,
 ) -> reqwest::Result<Response> {
     let (client, request) = request.build_split();
     let request = request?;
+    let Some(budget) = request.timeout().copied().or(default_timeout) else {
+        return client.execute(request).await;
+    };
     let retry = match *request.method() {
         Method::GET | Method::HEAD => request.try_clone(),
         _ => return client.execute(request).await,
     };
-    let budget = request.timeout().copied().unwrap_or(request_timeout);
     let started = DeadlineClock::now();
     let result = client.execute(request).await;
     let (Some(mut retry), Err(error)) = (retry, &result) else {

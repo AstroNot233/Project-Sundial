@@ -20,7 +20,8 @@ use tokio::{
     net::{TcpListener, TcpStream},
 };
 
-use super::send_api_request;
+use super::{MetadataError, MetadataHttp, MetadataMethod, send_api_request};
+use crate::{Network, ReqwestNetwork};
 
 const REQUEST_BUDGET: Duration = Duration::from_secs(2);
 
@@ -31,7 +32,7 @@ async fn retries_disconnected_catalog_reads_once() {
         let url = format!("http://{}/project", listener.local_addr().unwrap());
         let server = tokio::spawn(disconnect_then_respond(listener));
 
-        let response = send_api_request(client().request(method, url), REQUEST_BUDGET)
+        let response = send_api_request(client().request(method, url), Some(REQUEST_BUDGET))
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
@@ -56,7 +57,7 @@ async fn a_connection_timeout_retries_within_the_request_budget() {
     let url = format!("http://catalog.test:{}/project", address.port());
     let server = tokio::spawn(async move { respond_ok(&listener).await });
 
-    let response = send_api_request(client.get(url), REQUEST_BUDGET)
+    let response = send_api_request(client.get(url), Some(REQUEST_BUDGET))
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
@@ -92,6 +93,39 @@ async fn respond_ok(listener: &TcpListener) {
 }
 
 #[tokio::test]
+async fn an_injected_metadata_client_does_not_retry_without_a_known_budget() {
+    let (url, server) = serve_after_disconnect().await;
+    let result = MetadataHttp::new(client())
+        .send(
+            MetadataMethod::Get,
+            url.parse().unwrap(),
+            "application/json",
+        )
+        .await;
+    assert!(matches!(result, Err(MetadataError::Transport)));
+    assert!(!server.await.unwrap());
+}
+
+#[tokio::test]
+async fn an_injected_buffered_client_does_not_retry_without_a_known_budget() {
+    let (url, server) = serve_after_disconnect().await;
+    assert!(ReqwestNetwork::new(client()).fetch(&url).await.is_err());
+    assert!(!server.await.unwrap());
+}
+
+async fn serve_after_disconnect() -> (String, tokio::task::JoinHandle<bool>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/project", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        drop(read_request(&listener).await);
+        tokio::time::timeout(Duration::from_secs(1), respond_ok(&listener))
+            .await
+            .is_ok()
+    });
+    (url, server)
+}
+
+#[tokio::test]
 async fn a_disconnected_post_is_not_replayed() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/project", listener.local_addr().unwrap());
@@ -100,7 +134,7 @@ async fn a_disconnected_post_is_not_replayed() {
         listener
     });
 
-    let error = send_api_request(client().post(url), REQUEST_BUDGET)
+    let error = send_api_request(client().post(url), Some(REQUEST_BUDGET))
         .await
         .unwrap_err();
     assert!(!error.is_timeout());
@@ -123,7 +157,9 @@ async fn consuming_the_request_deadline_does_not_start_another_attempt() {
     let budget = Duration::from_millis(250);
     let request = client().get(url).timeout(budget);
 
-    let error = send_api_request(request, REQUEST_BUDGET).await.unwrap_err();
+    let error = send_api_request(request, Some(REQUEST_BUDGET))
+        .await
+        .unwrap_err();
     assert!(error.is_timeout());
     let (listener, _stream) = server.await.unwrap();
     assert!(

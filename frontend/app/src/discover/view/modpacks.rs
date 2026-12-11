@@ -13,7 +13,7 @@ use axlauncher_ui::{
 
 use crate::{
     i18n::{interpolate, tr},
-    modpacks::catalog_install::CatalogProject,
+    modpacks::catalog_versions::CatalogProject,
 };
 
 use super::super::DiscoverEvent;
@@ -60,15 +60,15 @@ impl Discover {
             .into(),
         );
         let name = primary_name(project, cx).to_owned();
-        if self.provider == Provider::BbsMc {
-            return self.bbsmc_download_button(id, project.id.clone(), name, version, cx);
-        }
         let pack = CatalogProject {
             provider: self.provider,
             project_id: project.id.clone(),
             preferred: version.cloned(),
             name,
         };
+        if self.provider == Provider::BbsMc {
+            return self.bbsmc_download_button(id, pack, cx);
+        }
         compact_secondary_button(id, self.paths.is_none(), cx)
             .label(tr(cx, "modpack-install.open"))
             .on_click(cx.listener(move |_, _, _, cx| {

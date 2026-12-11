@@ -4,9 +4,7 @@
 use std::rc::Rc;
 
 use axlauncher_core::desktop::{
-    bootstrap::DataRoot,
-    content_catalog::{Provider, VersionSummary},
-    events::DesktopEvents,
+    bootstrap::DataRoot, content_catalog::VersionSummary, events::DesktopEvents,
     settings::MinecraftRoot,
 };
 use axlauncher_ui::prelude::*;
@@ -18,21 +16,11 @@ use axlauncher_ui::{
 
 use super::{
     attempts::{DiscoverPack, ModpackAttempts},
+    catalog_versions::{CatalogProject, CatalogVersions},
     destination::Destination,
     install_folder::{self, TakenFolders},
 };
 use crate::i18n::{interpolate, tr};
-
-mod versions;
-use versions::Versions;
-
-#[derive(Clone)]
-pub(crate) struct CatalogProject {
-    pub(crate) provider: Provider,
-    pub(crate) project_id: String,
-    pub(crate) name: String,
-    pub(crate) preferred: Option<VersionSummary>,
-}
 
 pub(crate) struct CatalogInstall {
     pub(crate) pack: DiscoverPack,
@@ -56,7 +44,10 @@ pub(crate) fn open_catalog_install(
     cx: &mut App,
 ) {
     let form = cx.new(|cx| CatalogForm::new(project, source, location, attempts, window, cx));
-    form.update(cx, |form, cx| form.load_versions(None, cx));
+    form.read(cx)
+        .versions
+        .clone()
+        .update(cx, CatalogVersions::load);
     show_form(form, submit, window, cx);
 }
 
@@ -74,12 +65,10 @@ fn show_form(form: Entity<CatalogForm>, submit: Submit, window: &mut Window, cx:
 
 struct CatalogForm {
     project: CatalogProject,
-    paths: DataRoot,
-    events: DesktopEvents,
     name: Entity<InputState>,
     destination: Destination,
     folders: TakenFolders,
-    versions: Versions,
+    versions: Entity<CatalogVersions>,
     attempts: Entity<ModpackAttempts>,
     submission_error: Option<String>,
     submitted: bool,
@@ -102,11 +91,9 @@ impl CatalogForm {
         destination.observe(cx);
         cx.observe(&attempts, |_, _, cx| cx.refresh_windows())
             .detach();
-        let versions = Versions::new(&project);
+        let versions = cx.new(|_| CatalogVersions::new(&project, Some(paths), events));
         Self {
             project,
-            paths,
-            events,
             name,
             destination,
             folders: location.folders,
@@ -118,7 +105,7 @@ impl CatalogForm {
     }
 
     fn body(&self, cx: &Context<'_, Self>) -> Div {
-        let version = self.versions.selected();
+        let version = self.versions.read(cx).selected();
         let pack = version.map(|version| self.pack(version, cx));
         let busy = pack
             .as_ref()
@@ -131,12 +118,7 @@ impl CatalogForm {
                 self.project.name.clone(),
                 cx,
             ))
-            .child(cart_field(
-                tr(cx, "modpack-install.version"),
-                self.version_picker(cx),
-                cx,
-            ))
-            .children(self.version_footer(cx))
+            .child(self.versions.clone())
             .child(cart_field(
                 tr(cx, "instances.create.destination"),
                 self.destination
@@ -189,7 +171,7 @@ impl CatalogForm {
         if self.submitted {
             return None;
         }
-        let pack = self.pack(self.versions.selected()?, cx);
+        let pack = self.pack(self.versions.read(cx).selected()?, cx);
         (!self.attempts.read(cx).catalog_pending(&pack)).then_some(())?;
         Some(CatalogInstall {
             pack,

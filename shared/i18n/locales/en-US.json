@@ -183,7 +183,7 @@
   "discover.match-unavailable": "This source does not support file matching.",
   "discover.bbsmc-download.title": "Download modpack",
   "discover.bbsmc-download.description": "Download in your browser, then use Import modpack in Instances.",
-  "discover.bbsmc-download.unavailable": "This version has no download links. Check the other versions.",
+  "discover.bbsmc-download.unavailable": "This version has no download links.",
   "discover.bbsmc-download.baidu": "Baidu Netdisk",
   "discover.bbsmc-download.quark": "Quark Drive",
   "discover.bbsmc-download.xunlei": "Xunlei Drive",

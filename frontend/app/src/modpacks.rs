@@ -3,6 +3,7 @@
 
 pub(crate) mod attempts;
 pub(crate) mod catalog_install;
+pub(crate) mod catalog_versions;
 pub(crate) mod destination;
 pub(crate) mod import;
 pub(crate) mod install_folder;

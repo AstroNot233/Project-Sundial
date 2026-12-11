@@ -284,7 +284,7 @@ async fn assert_no_automatic_fallback(url: &str, kind: FetchKind) {
     let auto = Mirrors::new(configured());
     auto.connect_failed(url);
     let alternate = auto.alternate(url, kind);
-    let result = super::super::fetch_alternate(url, alternate, async |source| {
+    let result = fetch_alternate(url, alternate, async |source| {
         assert_eq!(source, url, "unexpected fallback for {url}");
         Err::<(), _>("official source unavailable")
     })
