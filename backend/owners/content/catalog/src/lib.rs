@@ -2,5 +2,6 @@
 
 #![forbid(unsafe_code)]
 
+pub mod bbsmc;
 pub mod curseforge;
 pub mod modrinth;

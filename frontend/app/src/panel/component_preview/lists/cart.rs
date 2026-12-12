@@ -30,7 +30,7 @@ impl ComponentPreview {
                 cart_instance_meta("fabric", "Fabric", "1.21.6", cx),
                 cx,
             ))
-            .child(search_input(&self.compact_input, true, false, cx))
+            .child(search_input(&self.lists.cart_search, true, false, cx))
             .child(
                 h_flex()
                     .gap_2()

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use axlauncher_core::desktop::{
-    content_catalog::{ProjectKind, ProjectSummary, ReleaseChannel, VersionSummary},
+    content_catalog::{ProjectKind, ProjectSummary, Provider, ReleaseChannel, VersionSummary},
     instance_model::InstanceId,
 };
 use axlauncher_ui::prelude::*;
@@ -13,11 +13,11 @@ use axlauncher_ui::{
 
 use crate::{
     i18n::{interpolate, tr},
-    modpacks::catalog_install::CatalogProject,
+    modpacks::catalog_versions::CatalogProject,
 };
 
-use super::super::DiscoverEvent;
 use super::super::project_labels::primary_name;
+use super::super::{DiscoverEvent, provider_label};
 use super::Discover;
 
 impl Discover {
@@ -52,19 +52,32 @@ impl Discover {
         version: Option<&VersionSummary>,
         cx: &Context<'_, Self>,
     ) -> Button {
-        let pack = CatalogProject {
-            provider: self.provider,
-            project_id: project.id.clone(),
-            preferred: version.cloned(),
-            name: primary_name(project, cx).to_owned(),
-        };
         let id = ElementId::Name(
             match version {
-                Some(entry) => format!("catalog-install-pack-version:{}", entry.id),
-                None => format!("catalog-install-pack:{}", project.id),
+                Some(entry) => format!(
+                    "catalog-install-pack-version:{}:{}",
+                    provider_label(project.source),
+                    entry.id
+                ),
+                None => format!(
+                    "catalog-install-pack:{}:{}",
+                    provider_label(project.source),
+                    project.id
+                ),
             }
             .into(),
         );
+        let name = primary_name(project, cx).to_owned();
+        let pack = CatalogProject {
+            provider: project.source,
+            project_id: project.id.clone(),
+            preferred: version.cloned(),
+            alternatives: project.counterpart.clone(),
+            name,
+        };
+        if project.source == Provider::BbsMc {
+            return self.bbsmc_download_button(id, pack, cx);
+        }
         compact_secondary_button(id, self.paths.is_none(), cx)
             .label(tr(cx, "modpack-install.open"))
             .on_click(cx.listener(move |_, _, _, cx| {
@@ -78,10 +91,13 @@ impl Discover {
         project: &ProjectSummary,
         cx: &Context<'_, Self>,
     ) -> Option<AnyElement> {
-        let mut links = self
-            .linked_packs
-            .iter()
-            .filter(|pack| pack.provider == self.provider && pack.project_id == project.id);
+        let mut links = self.linked_packs.iter().filter(|pack| {
+            (pack.provider == project.source && pack.project_id == project.id)
+                || project
+                    .counterpart
+                    .as_ref()
+                    .is_some_and(|(source, id)| pack.provider == *source && pack.project_id == *id)
+        });
         let first = links.next()?;
         let (count, upgrade) = links.fold((1, first.upgrade), |(count, upgrade), link| {
             (count + 1, upgrade.or(link.upgrade))

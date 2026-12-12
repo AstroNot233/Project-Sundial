@@ -22,7 +22,7 @@ fn opening_review_reuses_the_work_started_when_the_cart_changes() {
     );
     let project = ProjectRef::new(Platform::Modrinth, "example");
     let mut cart = ContentCart::default();
-    cart.toggle(key.clone(), project.clone(), entry());
+    cart.toggle_identity(key.clone(), std::slice::from_ref(&project), entry());
     let calls = Rc::new(Cell::new(0));
     let request_calls = calls.clone();
     let reply = Analysis::worlds(async move {
@@ -37,7 +37,7 @@ fn opening_review_reuses_the_work_started_when_the_cart_changes() {
         panic!("missing prefetched worlds")
     };
     assert_eq!(review.peek().unwrap().as_ref().unwrap(), &["World"]);
-    cart.toggle(key.clone(), project, entry());
+    cart.toggle_identity(key.clone(), std::slice::from_ref(&project), entry());
     assert!(cart.analysis(&key).is_none());
     app.quit();
 }
@@ -58,15 +58,15 @@ fn pending_projects_stay_with_their_instance_and_only_completed_projects_leave()
     let first = (first, ResourceKind::Mod);
     let second = (second, ResourceKind::Mod);
     let packs = (first.0.clone(), ResourceKind::ResourcePack);
-    cart.toggle(first.clone(), old.clone(), entry());
-    cart.toggle(second.clone(), old.clone(), entry());
-    cart.toggle(first.clone(), extra.clone(), entry());
-    cart.toggle(packs.clone(), old.clone(), entry());
+    cart.toggle_identity(first.clone(), std::slice::from_ref(&old), entry());
+    cart.toggle_identity(second.clone(), std::slice::from_ref(&old), entry());
+    cart.toggle_identity(first.clone(), std::slice::from_ref(&extra), entry());
+    cart.toggle_identity(packs.clone(), std::slice::from_ref(&old), entry());
     cart.settled(&first, std::slice::from_ref(&old));
-    assert!(!cart.contains(&first, &old));
-    assert!(cart.contains(&first, &extra));
-    assert!(cart.contains(&second, &old));
-    assert!(cart.contains(&packs, &old));
+    assert!(!cart.contains_any(&first, std::slice::from_ref(&old)));
+    assert!(cart.contains_any(&first, std::slice::from_ref(&extra)));
+    assert!(cart.contains_any(&second, std::slice::from_ref(&old)));
+    assert!(cart.contains_any(&packs, std::slice::from_ref(&old)));
     cart.prune(&HashSet::from([first.0.clone()]));
     assert_eq!(
         cart.entries(&first)
@@ -97,8 +97,8 @@ fn unchecked_projects_stay_listed_but_leave_the_plan_roots() {
     let kept = ProjectRef::new(Platform::Modrinth, "kept");
     let skipped = ProjectRef::new(Platform::Modrinth, "skipped");
     let mut cart = ContentCart::default();
-    cart.toggle(key.clone(), kept.clone(), entry());
-    cart.toggle(key.clone(), skipped.clone(), entry());
+    cart.toggle_identity(key.clone(), std::slice::from_ref(&kept), entry());
+    cart.toggle_identity(key.clone(), std::slice::from_ref(&skipped), entry());
     cart.set_checked(&key, &skipped, false);
     assert_eq!(cart.entries(&key).count(), 2);
     assert_eq!(cart.selected(&key).collect::<Vec<_>>(), [&kept]);
@@ -122,7 +122,7 @@ fn every_list_change_advances_the_revision_a_late_plan_must_match() {
     let key = mod_key();
     let project = ProjectRef::new(Platform::Modrinth, "example");
     let mut cart = ContentCart::default();
-    cart.toggle(key.clone(), project.clone(), entry());
+    cart.toggle_identity(key.clone(), std::slice::from_ref(&project), entry());
     let started = cart.revision(&key);
     cart.set_checked(&key, &project, false);
     assert!(cart.revision(&key) > started);
@@ -135,8 +135,8 @@ fn rows_show_checking_for_selected_projects_until_a_plan_arrives() {
     let checked = ProjectRef::new(Platform::Modrinth, "checked");
     let unchecked = ProjectRef::new(Platform::Modrinth, "unchecked");
     let mut cart = ContentCart::default();
-    cart.toggle(key.clone(), checked.clone(), entry());
-    cart.toggle(key.clone(), unchecked.clone(), entry());
+    cart.toggle_identity(key.clone(), std::slice::from_ref(&checked), entry());
+    cart.toggle_identity(key.clone(), std::slice::from_ref(&unchecked), entry());
     cart.set_checked(&key, &unchecked, false);
     let rows = rows::cart_rows(cart.entries(&key), None);
     let details: Vec<_> = rows
@@ -158,4 +158,23 @@ fn rows_show_checking_for_selected_projects_until_a_plan_arrives() {
             ),
         ]
     );
+}
+
+#[test]
+fn a_project_can_be_removed_from_the_cart_from_its_other_source() {
+    let key = (
+        InstanceKey::Minecraft {
+            root: "18433825-23c7-41a4-bced-e1b95d5635cc".parse().unwrap(),
+            folder: "first".into(),
+        },
+        ResourceKind::Mod,
+    );
+    let modern = ProjectRef::new(Platform::Modrinth, "sodium");
+    let forge = ProjectRef::new(Platform::CurseForge, 42);
+    let mut cart = ContentCart::default();
+    cart.toggle_identity(key.clone(), &[modern.clone(), forge.clone()], entry());
+    assert_eq!(cart.selected(&key).collect::<Vec<_>>(), [&modern]);
+    assert!(cart.contains_any(&key, &[forge.clone(), modern.clone()]));
+    cart.toggle_identity(key.clone(), &[forge, modern], entry());
+    assert!(cart.entries(&key).next().is_none());
 }

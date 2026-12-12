@@ -21,7 +21,7 @@ fn cache_creates_wal_schema_and_recreates_unknown_versions() {
     let version: i64 = connection
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 5);
+    assert_eq!(version, 6);
     let remaining: i64 = connection
         .query_row(
             "SELECT count(*) FROM sqlite_schema WHERE name LIKE 'extra%'",
@@ -33,13 +33,21 @@ fn cache_creates_wal_schema_and_recreates_unknown_versions() {
 }
 
 #[test]
-fn version_four_is_recreated_without_old_rows() {
+fn version_five_rebuild_removes_unconfirmed_project_equivalences() {
     let (root, index, _) = fixture();
     let data = DataDir::isolated(root.path()).unwrap();
     let path = data.path(DataPath::ContentIndex);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let connection = Connection::open(path).unwrap();
-    connection.execute_batch("CREATE TABLE meta(key TEXT, value INTEGER); INSERT INTO meta VALUES ('old', 1); PRAGMA user_version = 4;").unwrap();
+    connection
+        .execute_batch(
+            "CREATE TABLE meta(key TEXT, value INTEGER);
+         INSERT INTO meta VALUES ('old', 1);
+         CREATE TABLE project_equivalence (modrinth_ref TEXT, curseforge_ref TEXT);
+         INSERT INTO project_equivalence VALUES ('modrinth:old', 'curseforge:42');
+         PRAGMA user_version = 5;",
+        )
+        .unwrap();
     drop(connection);
 
     let connection = index.session().unwrap().connection;
@@ -54,7 +62,15 @@ fn version_four_is_recreated_without_old_rows() {
     let version: i64 = connection
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 5);
+    assert_eq!(version, 6);
+    let old_table: i64 = connection
+        .query_row(
+            "SELECT count(*) FROM sqlite_schema WHERE name = 'project_equivalence'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(old_table, 0);
 }
 
 #[test]

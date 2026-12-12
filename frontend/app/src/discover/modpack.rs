@@ -5,7 +5,7 @@ use axlauncher_core::desktop::instance_model::InstanceId;
 use axlauncher_ui::{App, Context, EventEmitter};
 
 use super::{Discover, Output, ProjectKind, Provider};
-use crate::modpacks::catalog_install::CatalogProject;
+use crate::modpacks::catalog_versions::CatalogProject;
 
 pub(crate) enum DiscoverEvent {
     OpenModpackInstall(Box<CatalogProject>),
@@ -30,7 +30,7 @@ impl Discover {
 
     pub(super) fn modpack_view(&self, cx: &App) -> bool {
         self.instance_search().is_none()
-            && (self.kind(cx) == Some(ProjectKind::Modpack)
+            && (self.kind(cx) == ProjectKind::Modpack
                 || matches!(&self.output, Some(Output::Project(output)) if output.project.kinds.contains(&ProjectKind::Modpack)))
     }
 }

@@ -328,7 +328,18 @@ fn is_checked(row: &CartRow) -> bool {
 
 fn detail_text(detail: &RowDetail, cx: &App) -> String {
     let key = match detail {
-        RowDetail::Version(version) => return version.clone(),
+        RowDetail::Version { label, fallback } => {
+            return match fallback {
+                Some(platform) => {
+                    let source = super::provider_label((*platform).into());
+                    interpolate(
+                        tr(cx, "content-cart.version-fallback"),
+                        &[("version", label), ("source", source)],
+                    )
+                }
+                None => label.clone(),
+            };
+        }
         RowDetail::Checking => "content-cart.checking",
         RowDetail::Unselected => "content-cart.unselected",
         RowDetail::ChooseWorld => "content-cart.choose-world",

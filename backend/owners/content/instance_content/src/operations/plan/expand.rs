@@ -21,6 +21,8 @@ use super::{
     Suggestion, Unresolved, UnresolvedReason, identity::Identity, substitutes,
 };
 
+#[path = "expand/root.rs"]
+mod root;
 #[path = "expand/traversal.rs"]
 mod traversal;
 
@@ -153,13 +155,17 @@ impl<M: ModrinthCatalog, C: CurseForgeCatalog> Resolver<'_, M, C> {
             pending.extend(self.prepare(state, need, &pinned, &mut enables)?);
         }
         let choices = stream::iter(pending.into_iter().map(|(choice, selected)| async move {
-            (self.select(choice, selected).await, selected)
+            let requested = match &choice {
+                Lookup::Project(project) if selected => Some(project.clone()),
+                _ => None,
+            };
+            (self.select(choice, selected).await, selected, requested)
         }))
         .buffered(MAX_CONCURRENT);
         futures::pin_mut!(choices);
         let mut next = self.enable_dependencies(state, enables).await;
-        while let Some((choice, selected)) = choices.next().await {
-            next.extend(state.record(choice, selected));
+        while let Some((choice, selected, requested)) = choices.next().await {
+            next.extend(state.record(choice, selected, requested.as_ref()));
         }
         Ok(next)
     }
@@ -291,10 +297,13 @@ impl<M: ModrinthCatalog, C: CurseForgeCatalog> Resolver<'_, M, C> {
             Lookup::Pinned(version) => return Ok(*version),
             Lookup::Project(project) => project,
         };
-        if !selected && let Some(version) = self.choose_dependency(&project).await {
+        if selected {
+            return self.select_root(&project).await;
+        }
+        if let Some(version) = self.choose_dependency(&project).await {
             return Ok(version);
         }
-        self.choose(&project, selected).await
+        self.choose(&project, false).await
     }
 
     async fn choose_dependency(&self, project: &ProjectRef) -> Option<PublishedVersion> {
@@ -327,6 +336,7 @@ impl<M: ModrinthCatalog, C: CurseForgeCatalog> Resolver<'_, M, C> {
             project: Some(project.clone()),
             version: None,
             reason,
+            unavailable_fallback: None,
         };
         let versions = compatible_versions(self.modrinth, self.curseforge, project, &self.target)
             .await

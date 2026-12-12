@@ -61,6 +61,13 @@ impl DesktopCurseForge {
         crate::secrets::curseforge().is_ok()
     }
 
+    pub(super) fn is_missing_key(&self) -> bool {
+        matches!(
+            crate::secrets::curseforge(),
+            Err(CatalogError::MissingApiKey)
+        )
+    }
+
     pub async fn search(&self, search: Search) -> Result<Page<Mod>, CatalogError> {
         observed("search", async { catalog()?.search(search).await }).await
     }

@@ -99,11 +99,17 @@ impl Discover {
     pub(crate) fn open_instance(
         &mut self,
         mut source: InstanceSearch,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
         self.clear_results(cx);
         self.mode = Mode::Search;
+        self.project_scope = None;
+        let scope = match self.scope {
+            super::SearchScope::Only(super::Provider::BbsMc) => super::SearchScope::All,
+            scope => scope,
+        };
+        self.set_scope(scope, window, cx);
         source
             .inventory_events
             .rebind(source.service.scope(&source.instance));

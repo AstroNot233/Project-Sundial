@@ -14,15 +14,17 @@ impl Discover {
     ) {
         let query = match &self.output {
             Some(Output::Search {
-                term, kind, sort, ..
+                term, kind, order, ..
             }) => Query::Search {
+                scope: self.scope,
                 target: None,
                 term: term.clone(),
                 kind: *kind,
-                sort: *sort,
+                order: *order,
                 cursor,
             },
             Some(Output::Project(project)) => Query::Versions {
+                provider: project.project.source,
                 project_id: project.project.id.clone(),
                 cursor,
             },

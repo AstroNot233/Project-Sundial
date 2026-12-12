@@ -114,16 +114,22 @@ impl ContentCart {
             .map(|(project, _)| project)
     }
 
-    pub(crate) fn contains(&self, key: &CartKey, project: &ProjectRef) -> bool {
-        self.0
-            .get(key)
-            .is_some_and(|cart| cart.projects.contains_key(project))
+    pub(crate) fn contains_any(&self, key: &CartKey, refs: &[ProjectRef]) -> bool {
+        self.0.get(key).is_some_and(|cart| {
+            refs.iter()
+                .any(|project| cart.projects.contains_key(project))
+        })
     }
 
-    pub(crate) fn toggle(&mut self, key: CartKey, project: ProjectRef, entry: CartEntry) {
+    pub(crate) fn toggle_identity(&mut self, key: CartKey, refs: &[ProjectRef], entry: CartEntry) {
+        let Some(project) = refs.first() else { return };
         let cart = self.0.entry(key).or_default();
-        if cart.projects.remove(&project).is_none() {
-            cart.projects.insert(project, entry);
+        let mut removed = false;
+        for reference in refs {
+            removed |= cart.projects.remove(reference).is_some();
+        }
+        if !removed {
+            cart.projects.insert(project.clone(), entry);
         }
         cart.changed();
     }

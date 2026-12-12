@@ -4,8 +4,8 @@
 use std::rc::Rc;
 
 use axlauncher_core::desktop::{
-    content::{ContentInstallReport, OperationError, Platform, ProjectRef, ResourceKind},
-    content_catalog::{ProjectKind, ProjectSummary, Provider},
+    content::{ContentInstallReport, OperationError, ProjectRef, ResourceKind},
+    content_catalog::{ProjectKind, ProjectSummary},
 };
 use axlauncher_ui::{
     AnyElement, App, Context, Disableable, ElementId, IntoElement, WeakEntity, Window, add_button,
@@ -37,14 +37,15 @@ impl Discover {
         if !project.kinds.contains(&ProjectKind::for_resource(key.1)?) {
             return None;
         }
-        let reference = self.project_reference(&project.id)?;
+        let refs = Self::project_refs(project)?;
+        let reference = refs.first()?;
         let id = ElementId::Name(format!("content-cart-toggle-{}", reference.as_str()).into());
         if key.1 != ResourceKind::DataPack
-            && let Some(status) = self.installed_action(&source.installed, &reference, &id, cx)
+            && let Some(status) = self.installed_action(&source.installed, &refs, &id, cx)
         {
             return Some(status);
         }
-        let pending = self.cart.contains(&key, &reference);
+        let pending = self.cart.contains_any(&key, &refs);
         let label = if pending {
             "content-cart.in-list"
         } else {
@@ -60,7 +61,7 @@ impl Discover {
                 .on_click(cx.listener(move |view, _, _, cx| {
                     // The row behind the action opens the project on click.
                     cx.stop_propagation();
-                    view.toggle_pending(reference.clone(), entry.clone(), cx)
+                    view.toggle_pending(&refs, entry.clone(), cx)
                 }))
                 .into_any_element(),
         )
@@ -69,15 +70,23 @@ impl Discover {
     fn installed_action(
         &self,
         installed: &InstallationCheck,
-        project: &ProjectRef,
+        refs: &[ProjectRef],
         id: &ElementId,
         cx: &Context<'_, Self>,
     ) -> Option<AnyElement> {
         let button = match installed {
-            InstallationCheck::Ready(installed) if installed.contains(project) => {
+            InstallationCheck::Ready(installed)
+                if refs.iter().any(|project| installed.contains(project)) =>
+            {
                 add_button(id.clone(), false, true, cx).label(tr(cx, "content-cart.installed"))
             }
-            InstallationCheck::Ready(installed) if installed.is_addable(project) => return None,
+            InstallationCheck::Ready(installed)
+                if refs
+                    .first()
+                    .is_some_and(|project| installed.is_addable(project)) =>
+            {
+                return None;
+            }
             InstallationCheck::Checking => add_button(id.clone(), false, false, cx)
                 .label(tr(cx, "content-cart.checking-installed"))
                 .disabled(true),
@@ -100,17 +109,21 @@ impl Discover {
         self.invalidate_inventory(cx);
     }
 
-    fn project_reference(&self, id: &str) -> Option<ProjectRef> {
-        let platform = match self.provider {
-            Provider::Modrinth => Platform::Modrinth,
-            Provider::CurseForge => Platform::CurseForge,
+    fn project_refs(project: &ProjectSummary) -> Option<Vec<ProjectRef>> {
+        let parse = |source: super::super::Provider, id: &str| {
+            ProjectRef::parse(&format!("{}:{id}", source.platform()?))
         };
-        ProjectRef::parse(&format!("{platform}:{id}"))
+        let main = parse(project.source, &project.id)?;
+        let other = project
+            .counterpart
+            .as_ref()
+            .and_then(|(source, id)| parse(*source, id));
+        Some(std::iter::once(main).chain(other).collect())
     }
 
     fn toggle_pending(
         &mut self,
-        project: ProjectRef,
+        refs: &[ProjectRef],
         entry: CartEntry,
         cx: &mut Context<'_, Self>,
     ) {
@@ -121,11 +134,13 @@ impl Discover {
             return;
         };
         if key.1 != ResourceKind::DataPack
-            && !matches!(&source.installed, InstallationCheck::Ready(installed) if installed.is_addable(&project))
+            && !matches!(&source.installed, InstallationCheck::Ready(installed)
+                if refs.first().is_some_and(|project| installed.is_addable(project))
+                    && !refs.iter().any(|project| installed.contains(project)))
         {
             return;
         }
-        self.cart.toggle(key.clone(), project, entry);
+        self.cart.toggle_identity(key.clone(), refs, entry);
         self.prefetch_plan(&key, cx);
         cx.notify();
     }

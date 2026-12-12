@@ -83,12 +83,10 @@ impl AuthHttp {
             Some(key) => builder.header("x-api-key", api_key_header(key.expose_secret())?),
             None => builder,
         };
-        read_response(
-            builder.send().await.map_err(request_error)?,
-            api_key.is_some(),
-            limit,
-        )
-        .await
+        let response = super::metadata::send_api_request(builder, Some(TIMEOUT))
+            .await
+            .map_err(request_error)?;
+        read_response(response, api_key.is_some(), limit).await
     }
 }
 

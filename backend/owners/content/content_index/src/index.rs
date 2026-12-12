@@ -12,9 +12,9 @@ use crate::clock::{Clock, SystemClock};
 
 mod columns;
 mod database;
-mod equivalences;
 mod garbage;
 mod icons;
+mod identities;
 mod read;
 mod records;
 mod schema;

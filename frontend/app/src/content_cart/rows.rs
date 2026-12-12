@@ -4,7 +4,9 @@
 //! The install list rows: the projects a user picked, then the required
 //! dependencies the background plan added for them.
 
-use axlauncher_core::desktop::content::{ContentPlan, ProjectRef, UnresolvedReason};
+use axlauncher_core::desktop::content::{
+    ContentPlan, PlanNote, PlanNoteKind, Platform, ProjectRef, UnresolvedReason,
+};
 
 use super::CartEntry;
 
@@ -24,7 +26,10 @@ pub(crate) enum RowDetail {
     Unselected,
     /// A data pack, whose plan waits for the world chosen in review.
     ChooseWorld,
-    Version(String),
+    Version {
+        label: String,
+        fallback: Option<Platform>,
+    },
     Enable,
     Installed,
     Unresolved(UnresolvedReason),
@@ -57,14 +62,21 @@ pub(crate) fn cart_rows<'a>(
         })
         .collect();
     let Some(plan) = plan else { return rows };
-    let installs = plan
-        .installs()
-        .map(|(project, version, _)| (project, RowDetail::Version(version.to_owned())));
+    let installs = plan.installs().map(|(project, version, _)| {
+        (
+            project,
+            RowDetail::Version {
+                label: version.to_owned(),
+                fallback: None,
+            },
+        )
+    });
     let enables = plan
         .enables()
         .map(|(project, _)| (project, RowDetail::Enable));
     for (project, detail) in installs.chain(enables) {
-        if rows.iter().any(|row| &row.project == project) {
+        let requested = requested_root(project, plan.notes()).unwrap_or(project);
+        if rows.iter().any(|row| &row.project == requested) {
             continue;
         }
         rows.push(CartRow {
@@ -88,8 +100,12 @@ fn picked_detail(project: &ProjectRef, checked: bool, plan: Option<&ContentPlan>
     let Some(plan) = plan else {
         return RowDetail::Checking;
     };
-    if let Some((_, version, _)) = plan.installs().find(|(item, ..)| *item == project) {
-        return RowDetail::Version(version.to_owned());
+    if let Some(detail) = planned_version(
+        project,
+        plan.installs().map(|(item, version, _)| (item, version)),
+        plan.notes(),
+    ) {
+        return detail;
     }
     if plan.enables().any(|(item, _)| item == project) {
         return RowDetail::Enable;
@@ -104,3 +120,32 @@ fn picked_detail(project: &ProjectRef, checked: bool, plan: Option<&ContentPlan>
             RowDetail::Unresolved(item.reason)
         })
 }
+
+fn requested_root<'a>(installed: &ProjectRef, notes: &'a [PlanNote]) -> Option<&'a ProjectRef> {
+    notes
+        .iter()
+        .filter(|note| &note.project == installed)
+        .find_map(|note| match &note.kind {
+            PlanNoteKind::SourceFallback { requested } => Some(requested),
+            _ => None,
+        })
+}
+
+fn planned_version<'a>(
+    project: &ProjectRef,
+    mut installs: impl Iterator<Item = (&'a ProjectRef, &'a str)>,
+    notes: &[PlanNote],
+) -> Option<RowDetail> {
+    let (installed, version) =
+        installs.find(|(item, _)| requested_root(item, notes).unwrap_or(item) == project)?;
+    Some(RowDetail::Version {
+        label: version.to_owned(),
+        fallback: (installed != project)
+            .then(|| installed.platform())
+            .flatten(),
+    })
+}
+
+#[cfg(test)]
+#[path = "../../../../tests/frontend/app/src/content_cart/rows.rs"]
+mod tests;

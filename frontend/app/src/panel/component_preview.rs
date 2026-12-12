@@ -53,12 +53,8 @@ pub(super) struct ComponentPreview {
 impl ComponentPreview {
     pub(super) fn new(window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
         Self {
-            input: cx.new(|cx| {
-                InputState::new(window, cx).placeholder(tr(cx, "component-preview.input"))
-            }),
-            compact_input: cx.new(|cx| {
-                InputState::new(window, cx).placeholder(tr(cx, "component-preview.compact-search"))
-            }),
+            input: preview_input("component-preview.input", window, cx),
+            compact_input: preview_input("component-preview.compact-search", window, cx),
             select: cx
                 .new(|cx| SelectState::new(CHOICES.to_vec(), Some(IndexPath::new(1)), window, cx)),
             active_select: cx
@@ -81,9 +77,13 @@ impl ComponentPreview {
             selected_instance: 0,
             sort_field: 0,
             descending_sort: true,
-            lists: lists::ListPreview::default(),
+            lists: lists::ListPreview::new(window, cx),
         }
     }
+}
+
+fn preview_input(key: &'static str, window: &mut Window, cx: &mut App) -> Entity<InputState> {
+    cx.new(|cx| InputState::new(window, cx).placeholder(tr(cx, key)))
 }
 
 impl Render for ComponentPreview {

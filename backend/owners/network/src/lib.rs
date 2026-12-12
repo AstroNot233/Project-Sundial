@@ -6,7 +6,7 @@
 use std::io::{self, Read};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use axlauncher_network_spi::{
     DownloadBody, DownloadMirror, DownloadProtocol, DownloadResponse, FetchError, FetchKind,
@@ -27,6 +27,8 @@ mod transfer;
 pub use dns::{DnsResolution, DohConfig, DohUpstream};
 pub use mirrors::{MirrorHosts, MirrorPreference, MirrorSettings};
 
+const METADATA_TIMEOUT: Duration = Duration::from_secs(120);
+
 /// A network provider that has not been given a transport yet.
 ///
 /// Replacing this with a real HTTP client is the only change a caller sees.
@@ -43,6 +45,7 @@ impl Network for UnimplementedNetwork {
 #[derive(Debug, Clone)]
 pub struct ReqwestNetwork {
     client: reqwest::Client,
+    metadata_timeout: Option<Duration>,
     files: Arc<file_pool::FileClients>,
     mirrors: Option<Arc<mirrors::Mirrors>>,
     request_policy: Option<fn(&Url) -> bool>,
@@ -59,6 +62,7 @@ impl ReqwestNetwork {
                 http2: file_pool::FilePool::single(client.clone()),
             })),
             client,
+            metadata_timeout: None,
             mirrors: None,
             request_policy: None,
             range_redirect: None,
@@ -103,8 +107,6 @@ impl ReqwestNetwork {
         allow: Option<fn(&Url) -> bool>,
         range_redirect_host: Option<&'static str>,
     ) -> Result<Self, FetchError> {
-        use std::time::Duration;
-
         let factory = file_pool::ClientFactory {
             resolver: Arc::new(dns::DohResolver::new(config)?),
             user_agent: format!(
@@ -126,7 +128,8 @@ impl ReqwestNetwork {
             })
             .transpose()?;
         Ok(Self {
-            client: file_pool::build_client(factory.builder().timeout(Duration::from_secs(120)))?,
+            client: file_pool::build_client(factory.builder().timeout(METADATA_TIMEOUT))?,
+            metadata_timeout: Some(METADATA_TIMEOUT),
             files: Arc::new(file_pool::FileClients::lazy(factory)),
             mirrors: Some(Arc::new(mirrors::Mirrors::new(settings))),
             request_policy: allow,
@@ -163,12 +166,19 @@ impl ReqwestNetwork {
         FetchError::Retryable(error.to_string())
     }
 
-    async fn fetch_exact(&self, url: &str) -> Result<Vec<u8>, FetchError> {
+    async fn fetch_exact(
+        &self,
+        url: &str,
+        retry_timeout: Option<Duration>,
+    ) -> Result<Vec<u8>, FetchError> {
         let started = Instant::now();
         let metrics = Metrics::global();
         metrics.counter(metric::NETWORK_REQUESTS).inc();
         let span = tracing::info_span!("network.fetch", host = %redact_url(url));
-        let result = self.fetch_exact_inner(url).instrument(span).await;
+        let result = self
+            .fetch_exact_inner(url, retry_timeout)
+            .instrument(span)
+            .await;
         metrics
             .histogram(metric::NETWORK_DURATION)
             .observe(started.elapsed());
@@ -178,7 +188,11 @@ impl ReqwestNetwork {
         result
     }
 
-    async fn fetch_exact_inner(&self, url: &str) -> Result<Vec<u8>, FetchError> {
+    async fn fetch_exact_inner(
+        &self,
+        url: &str,
+        retry_timeout: Option<Duration>,
+    ) -> Result<Vec<u8>, FetchError> {
         self.check_target(url)?;
         let _permit = match self.mirrors.as_ref().and_then(|mirrors| {
             let parsed = Url::parse(url).ok()?;
@@ -187,10 +201,7 @@ impl ReqwestNetwork {
             Some(quota) => Some(quota.acquire().await.expect("mirror quota is never closed")),
             None => None,
         };
-        let response = self
-            .client
-            .get(url)
-            .send()
+        let response = metadata::send_api_request(self.client.get(url), retry_timeout)
             .await
             .map_err(|error| self.fetch_request_error(url, error))?;
         let status = response.status();
@@ -237,8 +248,10 @@ impl Network for ReqwestNetwork {
         kind: FetchKind,
         accept: impl Fn(Result<Vec<u8>, FetchError>) -> Result<T, E>,
     ) -> Result<T, E> {
-        fetch_alternate(url, self.alternate(url, kind), async |source| {
-            accept(self.fetch_exact(source).await)
+        let mirror = self.alternate(url, kind);
+        let retry_timeout = self.metadata_timeout.filter(|_| mirror.is_none());
+        mirrors::fetch_alternate(url, mirror, async |source| {
+            accept(self.fetch_exact(source, retry_timeout).await)
         })
         .await
     }
@@ -321,27 +334,6 @@ async fn open_download_inner(
         }
     };
     response.map_err(FetchError::from)
-}
-
-async fn fetch_alternate<T, E>(
-    original: &str,
-    mirror: Option<DownloadMirror>,
-    fetch: impl AsyncFn(&str) -> Result<T, E>,
-) -> Result<T, E> {
-    let Some(mirror) = mirror else {
-        return fetch(original).await;
-    };
-    if mirror.preferred {
-        return match fetch(&mirror.url).await {
-            Ok(value) => Ok(value),
-            Err(_) => fetch(original).await,
-        };
-    }
-    let original = fetch(original).await;
-    match original {
-        Ok(_) => original,
-        Err(_) => fetch(&mirror.url).await.or(original),
-    }
 }
 
 /// The error a non-success response stands for.

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use axlauncher_content_index::VersionRecord;
-use axlauncher_domain::content::{ProjectRef, VersionRef};
+use axlauncher_domain::content::{Platform, ProjectRef, VersionRef};
 
 use crate::operations::DownloadSource;
 
@@ -14,10 +14,11 @@ pub struct PlannedInstall {
     pub download: DownloadSource,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum PlanNoteKind {
     PreRelease,
     PinnedFallback,
+    SourceFallback { requested: ProjectRef },
 }
 
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -39,6 +40,7 @@ pub struct Unresolved {
     pub project: Option<ProjectRef>,
     pub version: Option<VersionRef>,
     pub reason: UnresolvedReason,
+    pub unavailable_fallback: Option<Platform>,
 }
 
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]

@@ -227,7 +227,7 @@ fn describe(
 ) -> Result<Description, IndexError> {
     let lookups = provider_lookups(connection, sha1)?;
     let mut description = Description {
-        identities: super::equivalences::identities(connection, sha1)?,
+        identities: super::identities::identities(connection, sha1)?,
         modrinth_lookup_needed: !lookup_fresh(lookups.modrinth.as_ref(), Freshen::Expired, now),
         curseforge_lookup_needed: !lookup_fresh(lookups.curseforge.as_ref(), Freshen::Expired, now),
         ..Description::default()
