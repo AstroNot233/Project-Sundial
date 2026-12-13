@@ -53,3 +53,47 @@ fn private_edits_refuse_links_in_parent_directories() {
     );
     assert_eq!(fs::read(outside).unwrap(), b"keep");
 }
+
+#[test]
+fn walking_a_directory_lists_regular_files_in_order() {
+    let root = tempfile::tempdir().unwrap();
+    let instance = root.path().join("instance");
+    fs::create_dir_all(instance.join("mods/nested")).unwrap();
+    fs::create_dir_all(instance.join("config")).unwrap();
+    fs::write(instance.join("mods/b.jar"), b"b").unwrap();
+    fs::write(instance.join("mods/nested/a.jar"), b"a").unwrap();
+    fs::write(instance.join("config/options.txt"), b"c").unwrap();
+    let tree = DiagnosticDirectory::open(&instance)
+        .unwrap()
+        .walk()
+        .unwrap();
+    let paths: Vec<&str> = tree.files.iter().map(|file| file.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        ["config/options.txt", "mods/b.jar", "mods/nested/a.jar"]
+    );
+    assert_eq!(tree.skipped, 0);
+    let written = fs::metadata(instance.join("mods/b.jar")).unwrap();
+    let walked = &tree.files[1];
+    assert_eq!(walked.size, 1);
+    assert_eq!(walked.modified, written.modified().ok());
+}
+
+#[cfg(unix)]
+#[test]
+fn walking_a_directory_skips_links_and_unnamed_entries() {
+    use std::os::unix::fs::symlink;
+
+    let root = tempfile::tempdir().unwrap();
+    let instance = root.path().join("instance");
+    fs::create_dir_all(instance.join("mods")).unwrap();
+    fs::write(instance.join("mods/a.jar"), b"a").unwrap();
+    symlink(instance.join("mods/a.jar"), instance.join("mods/link.jar")).unwrap();
+    fs::hard_link(instance.join("mods/a.jar"), instance.join("mods/hard.jar")).unwrap();
+    let tree = DiagnosticDirectory::open(&instance)
+        .unwrap()
+        .walk()
+        .unwrap();
+    assert!(tree.files.is_empty());
+    assert_eq!(tree.skipped, 3);
+}

@@ -17,9 +17,9 @@ pub use cache::{Cache, CacheRow, FileStamp, unix_nanos};
 pub use clock::Clock;
 pub use hashing::{HashError, HashedFile, fingerprint_file, hash_file, hash_reader};
 pub use index::{
-    ContentIndex, Dependency, DependencyKind, Description, Freshen, IconFormat, IndexError,
-    IndexSession, InstalledMatch, Lookup, PreparedIcon, ProjectRecord, UpdateKey, UpdateRecord,
-    UpgradeVersions, VersionRecord,
+    CatalogMatch, ContentIndex, Dependency, DependencyKind, Description, FileRecord, Freshen,
+    IconFormat, IndexError, IndexSession, InstalledMatch, Lookup, PreparedIcon, ProjectRecord,
+    ProviderMatches, UpdateKey, UpdateRecord, UpgradeVersions, VersionRecord,
 };
 pub use refs::{ContentPath, InvalidContentPath, InvalidSha1, Sha1};
 pub use sync::{ScanFile, SyncPlan, plan};

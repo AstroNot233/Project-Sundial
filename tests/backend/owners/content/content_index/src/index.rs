@@ -10,6 +10,8 @@ use super::*;
 
 #[path = "index/persistence.rs"]
 mod persistence;
+#[path = "index/providers.rs"]
+mod providers;
 
 const NOW: i64 = 1_800_000_000;
 const PLATFORM: Platform = Platform::Modrinth;
@@ -41,11 +43,18 @@ fn version(id: &str, published_at: i64, sha1: Sha1) -> VersionRecord {
         label: id.to_owned(),
         channel: Channel::Beta,
         published_at,
-        primary_sha1: Some(sha1),
+        primary_sha1: Some(sha1.clone()),
         file_name: Some("example.jar".into()),
         loaders: vec!["fabric".into()],
         game_versions: vec!["1.21.11".into()],
         dependencies: Vec::new(),
+        files: vec![FileRecord {
+            sha1,
+            sha512: Some("f".repeat(128)),
+            url: Some(format!(
+                "https://cdn.modrinth.com/data/test/versions/{id}/example.jar"
+            )),
+        }],
     }
 }
 
@@ -269,6 +278,7 @@ fn daily_collection_prunes_unreachable_rows() {
         "file",
         "file_lookup",
         "version",
+        "version_file",
         "project",
         "update_check",
         "project_icon",

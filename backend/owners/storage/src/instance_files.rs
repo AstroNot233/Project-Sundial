@@ -241,6 +241,10 @@ fn optional_file(path: &Path) -> io::Result<bool> {
     }
 }
 
+mod tree;
+
+pub use tree::{InstanceTree, TreeFile};
+
 /// Pins a diagnostic directory and opens only singly linked regular files below it.
 pub struct DiagnosticDirectory(Dir);
 

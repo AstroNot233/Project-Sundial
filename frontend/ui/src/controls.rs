@@ -4,19 +4,26 @@
 //! Axolotl presentations of native Kit controls. Callers retain the component's
 //! normal events, accessibility, and state ownership.
 
+mod breadcrumb;
 mod button;
 mod file_picker;
 mod input;
 mod select;
 mod toggle;
+mod toolbar;
 mod tooltip;
 
+pub use breadcrumb::{breadcrumb, breadcrumb_item};
 pub use button::Button;
 pub use file_picker::{choose_directory, choose_file};
 pub(crate) use input::menu_search_box;
 pub use input::{search_input, text_input};
 pub use select::{Select, SelectEvent, SelectState};
 pub use toggle::{CheckboxState, QuietSwitch, quiet_checkbox, quiet_row_checkbox};
+pub use toolbar::{
+    detail_header_surface, detail_header_title, detail_toolbar_surface, toolbar_divider,
+    toolbar_surface,
+};
 pub use tooltip::quiet_tooltip;
 
 use gpui_kit::{

@@ -162,6 +162,7 @@ impl RootView {
                 .launches
                 .get(directory)
                 .is_some_and(|(_, launch)| launch.is_active())
+            || self.exports.contains_key(directory)
     }
 
     fn instance_folder(&self, directory: &Path) -> Option<InstanceFolder> {

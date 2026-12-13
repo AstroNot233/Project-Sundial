@@ -1,7 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::sync::Mutex;
+use std::sync::{
+    Mutex,
+    atomic::{AtomicUsize, Ordering},
+};
 
 use axlauncher_content_index::Target;
 use axlauncher_spi::modrinth::{
@@ -25,6 +28,7 @@ const PROJECT: &str = "AABBCCDD";
 const TEAM: &str = "AABBCCEE";
 const GROUP: &str = "AABBCCFF";
 const WRONG_HASH: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const FILE_URL: &str = "https://cdn.modrinth.com/data/AABBCCDD/versions/installed/test.jar";
 
 #[tokio::test]
 async fn curseforge_identification_finishes_when_modrinth_is_offline() {
@@ -49,7 +53,7 @@ async fn curseforge_identification_finishes_when_modrinth_is_offline() {
         None,
     );
     let modern = Fake {
-        lookup_error: Mutex::new(Some(CatalogError::Transport)),
+        lookup_error: Mutex::new(Some((1, CatalogError::Transport))),
         ..Fake::default()
     };
     let forge = crate::curseforge::TestCurseForge::default();
@@ -80,11 +84,12 @@ async fn curseforge_identification_finishes_when_modrinth_is_offline() {
 
 #[derive(Default)]
 struct Fake {
-    matched: Option<Sha1>,
-    lookup_error: Mutex<Option<CatalogError>>,
+    matched: Vec<Sha1>,
+    lookup_error: Mutex<Option<(usize, CatalogError)>>,
     wrong_hash: bool,
     group: bool,
-    team_fails: bool,
+    failing_team_check: Option<usize>,
+    team_checks: AtomicUsize,
     requested: Mutex<Vec<Vec<String>>>,
     compatible_requests: Mutex<Vec<UpdateFilters>>,
     omit_compatible: bool,
@@ -103,8 +108,15 @@ impl ModrinthCatalog for Fake {
     }
 
     async fn versions(&self, hashes: &[String]) -> Result<ByHash<Version>, CatalogError> {
-        self.requested.lock().unwrap().push(hashes.to_vec());
-        if let Some(error) = self.lookup_error.lock().unwrap().take() {
+        let call = {
+            let mut requested = self.requested.lock().unwrap();
+            requested.push(hashes.to_vec());
+            requested.len()
+        };
+        let mut failure = self.lookup_error.lock().unwrap();
+        if failure.as_ref().is_some_and(|(at, _)| call == *at)
+            && let Some((_, error)) = failure.take()
+        {
             return Err(error);
         }
         Ok(self
@@ -112,14 +124,13 @@ impl ModrinthCatalog for Fake {
             .iter()
             .filter(|hash| hashes.iter().any(|item| item == hash.as_str()))
             .map(|hash| {
-                (
-                    hash.to_string(),
-                    example_version(
-                        "installed",
-                        self.reported_hash(hash),
-                        "2026-01-01T00:00:00Z",
-                    ),
-                )
+                let mut version = example_version(
+                    "installed",
+                    self.reported_hash(hash),
+                    "2026-01-01T00:00:00Z",
+                );
+                version.id = format!("installed{hash}");
+                (hash.to_string(), version)
             })
             .collect())
     }
@@ -132,7 +143,7 @@ impl ModrinthCatalog for Fake {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
-        if self.team_fails {
+        if self.failing_team_check == Some(self.team_checks.fetch_add(1, Ordering::Relaxed) + 1) {
             return Err(CatalogError::Transport);
         }
         Ok(vec![vec![
@@ -268,13 +279,13 @@ fn example_version(id: &str, sha1: &str, date: &str) -> Version {
         loaders: vec!["fabric".into()],
         files: vec![VersionFile {
             filename: "test.jar".into(),
-            url: "https://example.invalid/test.jar".into(),
+            url: FILE_URL.into(),
             size: 3,
             primary: true,
             file_type: None,
             hashes: VersionHashes {
                 sha1: Some(sha1.into()),
-                sha512: None,
+                sha512: Some("ab".repeat(64)),
             },
         }],
         changelog: None,
@@ -356,6 +367,7 @@ async fn run_target(
         hashes.iter().cloned().map(LocalHash::synthetic),
         mode,
         target,
+        None::<&UnusedCurseForge>,
     )
     .await
 }
@@ -366,6 +378,7 @@ async fn run_hashes(
     hashes: impl IntoIterator<Item = LocalHash>,
     mode: Freshen,
     target: Option<&Target>,
+    forge: Option<&impl CurseForgeCatalog>,
 ) -> RemoteCoverage {
     let (send, receive) = mpsc::unbounded_channel();
     let (progress, _received) = mpsc::unbounded_channel();
@@ -376,7 +389,7 @@ async fn run_hashes(
     let stop = CancellationToken::new();
     let context = ResolveContext {
         catalog,
-        forge: None::<&UnusedCurseForge>,
+        forge,
         icons: &UnusedIcons,
         include_icons: true,
         progress: &progress,
@@ -387,6 +400,8 @@ async fn run_hashes(
     resolve(index.clone(), receive, context).await
 }
 
+#[path = "modrinth/files.rs"]
+mod files;
 #[path = "modrinth/lookups.rs"]
 mod lookups;
 #[path = "modrinth/project_cache.rs"]

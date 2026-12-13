@@ -75,6 +75,7 @@ fn version(platform: Platform, release: u8, minecraft: &str) -> VersionRecord {
         loaders: vec!["fabric".into()],
         game_versions: vec![minecraft.into()],
         dependencies: Vec::new(),
+        files: Vec::new(),
     }
 }
 

@@ -22,6 +22,18 @@ pub struct VersionRecord {
     pub loaders: Vec<String>,
     pub game_versions: Vec<String>,
     pub dependencies: Vec<Dependency>,
+    /// Every downloadable file the catalog lists for this version.
+    pub files: Vec<FileRecord>,
+}
+
+/// One downloadable file of a catalog version.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileRecord {
+    pub sha1: Sha1,
+    /// Modrinth publishes SHA-512; CurseForge does not.
+    pub sha512: Option<String>,
+    /// Absent when the catalog withholds the download.
+    pub url: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,6 +89,22 @@ pub struct InstalledMatch {
     pub project: ProjectRef,
     pub channel: Channel,
     pub file_name: Option<String>,
+}
+
+/// One provider's cached catalog version for a file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CatalogMatch {
+    pub project: ProjectRef,
+    pub version: VersionRef,
+    /// The version's file with the looked-up digest, when the catalog listed it.
+    pub file: Option<FileRecord>,
+}
+
+/// Every provider's cached catalog version for one file.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProviderMatches {
+    pub modrinth: Option<CatalogMatch>,
+    pub curseforge: Option<CatalogMatch>,
 }
 
 /// Cached compatibility results for a game target, including older releases.

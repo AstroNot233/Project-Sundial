@@ -22,8 +22,9 @@ mod write;
 
 pub use icons::{IconFormat, PreparedIcon};
 pub use records::{
-    Dependency, DependencyKind, Description, Freshen, InstalledMatch, Lookup, ProjectRecord,
-    UpdateKey, UpdateRecord, UpgradeVersions, VersionRecord,
+    CatalogMatch, Dependency, DependencyKind, Description, FileRecord, Freshen, InstalledMatch,
+    Lookup, ProjectRecord, ProviderMatches, UpdateKey, UpdateRecord, UpgradeVersions,
+    VersionRecord,
 };
 
 #[derive(Debug, thiserror::Error)]

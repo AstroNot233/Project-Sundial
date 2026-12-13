@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Read-only inspection and planning for modpack distribution inputs.
+//! Read and write modpack distribution archives.
 
 #![forbid(unsafe_code)]
 
@@ -9,6 +9,7 @@ mod archive;
 mod curseforge;
 mod download;
 pub use download::Download;
+pub mod export;
 mod modrinth;
 mod multimc;
 mod paths;

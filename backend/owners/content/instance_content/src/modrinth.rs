@@ -5,8 +5,8 @@ use axlauncher_domain::content::{Platform, ProjectRef, VersionRef};
 use std::collections::{BTreeMap, BTreeSet};
 
 use axlauncher_content_index::{
-    Channel, ContentIndex, Freshen, IndexError, IndexSession, Lookup, ProjectRecord, Sha1,
-    VersionRecord,
+    Channel, ContentIndex, FileRecord, Freshen, IndexError, IndexSession, Lookup, ProjectRecord,
+    Sha1, VersionRecord,
 };
 use axlauncher_spi::modrinth::{
     CatalogError, Member, Project, ProjectKey, TeamId, UpdateFilters, Version, VersionType,
@@ -19,6 +19,7 @@ const UPDATE_BATCH: usize = 25;
 mod project;
 mod updates;
 pub(crate) use project::fetch_project;
+pub(super) use project::refresh as refresh_projects;
 pub(super) use updates::check as check_updates;
 
 #[derive(Debug, thiserror::Error)]
@@ -34,28 +35,26 @@ pub(super) async fn refresh_matches(
     catalog: &impl ModrinthCatalog,
     hashes: Vec<Sha1>,
     mode: Freshen,
-) -> Result<(), ResolveError> {
+) -> Result<Representatives, ResolveError> {
     if hashes.is_empty() {
-        return Ok(());
+        return Ok(Representatives::new());
     }
     let (needed, projects) = database(index.clone(), move |index| {
         prior_matches(&index, hashes, mode)
     })
     .await?;
-    let mut batch = identify(catalog, needed, projects).await?;
-    let stale = database(index.clone(), move |index| {
-        stale_projects(&index, &batch.projects, mode)
-    })
-    .await?;
-    let projects = project_records(catalog, stale, &mut batch.versions).await?;
-    if batch.versions.is_empty() && projects.is_empty() && batch.lookups.is_empty() {
-        return Ok(());
+    let Identified {
+        projects,
+        versions,
+        lookups,
+    } = identify(catalog, needed, projects).await?;
+    if !lookups.is_empty() {
+        database(index.clone(), move |index| {
+            index.store(&versions, &[], &lookups, &[])
+        })
+        .await?;
     }
-    database(index.clone(), move |index| {
-        index.store(&batch.versions, &projects, &batch.lookups, &[])
-    })
-    .await?;
-    Ok(())
+    Ok(projects)
 }
 
 type Representatives = BTreeMap<ProjectRef, Sha1>;
@@ -77,22 +76,6 @@ fn prior_matches(
         })
         .collect();
     Ok((needed, projects))
-}
-
-fn stale_projects(
-    index: &IndexSession<'_>,
-    projects: &Representatives,
-    mode: Freshen,
-) -> Result<Representatives, IndexError> {
-    let keys = projects.keys().cloned().collect::<Vec<_>>();
-    Ok(index
-        .stale_projects(&keys, mode)?
-        .into_iter()
-        .map(|project| {
-            let hash = projects[&project].clone();
-            (project, hash)
-        })
-        .collect())
 }
 
 struct Identified {
@@ -299,6 +282,15 @@ pub(crate) fn version(version: Version) -> Result<VersionRecord, CatalogError> {
             .iter()
             .filter_map(crate::dependencies::modrinth)
             .collect(),
+        files: version.files.iter().filter_map(file_record).collect(),
+    })
+}
+
+fn file_record(file: &axlauncher_spi::modrinth::VersionFile) -> Option<FileRecord> {
+    Some(FileRecord {
+        sha1: file.hashes.sha1.as_deref()?.parse().ok()?,
+        sha512: file.hashes.sha512.as_deref().map(str::to_ascii_lowercase),
+        url: Some(file.url.clone()),
     })
 }
 

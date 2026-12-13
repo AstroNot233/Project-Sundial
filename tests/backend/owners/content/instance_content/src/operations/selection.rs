@@ -27,6 +27,7 @@ fn version(
             loaders: vec![loader.to_owned()],
             game_versions: vec![game.to_owned()],
             dependencies: Vec::new(),
+            files: Vec::new(),
         },
         file_name,
         download: None,

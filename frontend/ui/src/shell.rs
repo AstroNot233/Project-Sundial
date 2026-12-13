@@ -15,23 +15,16 @@
 //!   keeps server decorations, its own bar is the window's only set of
 //!   controls.
 
-mod breadcrumb;
 mod home;
 mod indicators;
 mod tabs;
-mod toolbar;
 
-pub use breadcrumb::{breadcrumb, breadcrumb_item};
 pub use home::{
     home_account, home_dock, home_dock_actions, home_stat, home_stats, home_version_block,
     home_version_loader,
 };
 pub use indicators::{TagKind, category_chip, edge_tabs, navigation_rail, navigation_tile, tag};
 pub use tabs::QuietTabs;
-pub use toolbar::{
-    detail_header_surface, detail_header_title, detail_toolbar_surface, toolbar_divider,
-    toolbar_surface,
-};
 
 use std::sync::{Arc, LazyLock};
 

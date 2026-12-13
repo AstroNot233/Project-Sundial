@@ -38,9 +38,11 @@ pub(super) use discovery::InstancesState;
 mod changes;
 mod content;
 mod content_index;
+mod export;
 pub(super) use content_index::{
     BrowseContent, ContentFeedback, ContentIndexDebug, OpenContentProject, discover_project,
 };
+pub(in crate::panel) use export::ExportRun;
 mod folders;
 mod instance_row;
 pub(super) use instance_row::{loader_kind, loader_label};

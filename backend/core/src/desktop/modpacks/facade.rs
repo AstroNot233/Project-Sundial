@@ -60,6 +60,10 @@ impl ModpackClient {
         }
     }
 
+    pub(super) fn events(&self) -> &DesktopEvents {
+        &self.events
+    }
+
     /// Reads a selected archive without touching the data directory.
     pub fn inspect(&self, path: PathBuf) -> ModpackInspectReply {
         let query = EventEnvelope::new(
