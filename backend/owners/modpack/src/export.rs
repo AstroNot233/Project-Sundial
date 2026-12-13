@@ -37,13 +37,12 @@ pub struct CurseForgeIds {
     pub file: u32,
 }
 
-/// The provider data that lets a launcher re-download one file.
+/// A Modrinth download and the digests its manifest entry carries.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ListedFile {
+pub struct ModrinthFile {
     pub sha1: String,
     pub sha512: String,
     pub downloads: Vec<Url>,
-    pub curseforge: Option<CurseForgeIds>,
 }
 
 /// Display metadata the written manifest carries.
@@ -56,12 +55,15 @@ pub struct ExportMetadata {
 }
 
 /// One instance file, by its enabled path, and the sources a manifest may reference.
+///
+/// Each format lists a file only through its own reference and bundles the rest.
 pub struct ExportFile {
     pub path: axlauncher_domain::pack::PackPath,
     /// The on-disk name carries the disabled suffix.
     pub disabled: bool,
     pub size: u64,
-    pub listed: Option<ListedFile>,
+    pub modrinth: Option<ModrinthFile>,
+    pub curseforge: Option<CurseForgeIds>,
 }
 
 impl ExportFile {
@@ -171,7 +173,7 @@ fn validate_text(label: &str, value: &str) -> Result<(), ExportError> {
     Ok(())
 }
 
-pub(crate) fn validate_hashes(listed: &ListedFile) -> Result<(), ExportError> {
+pub(crate) fn validate_hashes(listed: &ModrinthFile) -> Result<(), ExportError> {
     let sha1_ok =
         listed.sha1.len() == 40 && listed.sha1.bytes().all(|byte| byte.is_ascii_hexdigit());
     let sha512_ok =

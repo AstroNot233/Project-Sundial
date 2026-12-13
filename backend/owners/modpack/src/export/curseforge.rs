@@ -96,13 +96,9 @@ fn collect(pack: &ExportPack) -> (Vec<Entry>, Vec<BundledFile>) {
     let mut bundled = Vec::new();
     let mut listed_ids = BTreeSet::new();
     for file in &pack.files {
-        let listed = file
-            .listed
-            .as_ref()
-            .and_then(|listed| listed.curseforge)
-            .filter(|ids| {
-                representable(file.path.as_str()) && listed_ids.insert((ids.project, ids.file))
-            });
+        let listed = file.curseforge.filter(|ids| {
+            representable(file.path.as_str()) && listed_ids.insert((ids.project, ids.file))
+        });
         match listed {
             Some(ids) => entries.push(Entry {
                 project: ids.project,

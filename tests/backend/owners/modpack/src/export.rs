@@ -40,21 +40,32 @@ fn modrinth_download() -> Url {
     Url::parse("https://cdn.modrinth.com/data/project/versions/version/mod.jar").unwrap()
 }
 
-fn listed(modrinth: bool, curseforge: Option<(u32, u32)>) -> ListedFile {
-    ListedFile {
-        sha1: SHA1.into(),
-        sha512: SHA512.into(),
-        downloads: modrinth.then(modrinth_download).into_iter().collect(),
+/// The catalog references one fixture file carries.
+#[derive(Default)]
+struct Listed {
+    modrinth: Option<ModrinthFile>,
+    curseforge: Option<CurseForgeIds>,
+}
+
+fn listed(modrinth: bool, curseforge: Option<(u32, u32)>) -> Listed {
+    Listed {
+        modrinth: modrinth.then(|| ModrinthFile {
+            sha1: SHA1.into(),
+            sha512: SHA512.into(),
+            downloads: vec![modrinth_download()],
+        }),
         curseforge: curseforge.map(|(project, file)| CurseForgeIds { project, file }),
     }
 }
 
-fn file(name: &str, disabled: bool, listed: Option<ListedFile>) -> ExportFile {
+fn file(name: &str, disabled: bool, listed: Option<Listed>) -> ExportFile {
+    let listed = listed.unwrap_or_default();
     ExportFile {
         path: path(name),
         disabled,
         size: 3,
-        listed,
+        modrinth: listed.modrinth,
+        curseforge: listed.curseforge,
     }
 }
 
@@ -294,7 +305,9 @@ fn two_files_at_one_destination_are_rejected() {
 fn a_listed_file_needs_a_source_and_both_digests() {
     let (_temporary, mut source) = fixture(&["mods/a.jar"]);
     let mut broken = listed(true, None);
-    broken.downloads.clear();
+    if let Some(modrinth) = broken.modrinth.as_mut() {
+        modrinth.downloads.clear();
+    }
     let pack = pack(None, vec![file("mods/a.jar", false, Some(broken))]);
     let mut out = Cursor::new(Vec::new());
     let never = || false;

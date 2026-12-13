@@ -116,3 +116,24 @@ fn the_curseforge_manifest_marks_disabled_listed_files_optional() {
     assert_eq!(inspected.bundled_count(), 1);
     assert_eq!(inspected.optional_files().len(), 1);
 }
+
+#[test]
+fn each_format_lists_only_its_own_catalog_reference() {
+    let (_temporary, mut source) = fixture(&["mods/a.jar", "mods/b.jar"]);
+    let pack = pack(
+        None,
+        vec![
+            file("mods/a.jar", false, Some(listed(true, None))),
+            file("mods/b.jar", false, Some(listed(false, Some((6, 7))))),
+        ],
+    );
+    let modrinth = write_bytes(&pack, ExportFormat::Modrinth, &mut source);
+    let index = manifest(&modrinth, "modrinth.index.json");
+    assert_eq!(index["files"].as_array().unwrap().len(), 1);
+    assert!(entries(&modrinth).contains(&"overrides/mods/b.jar".to_owned()));
+    let curseforge = write_bytes(&pack, ExportFormat::CurseForge, &mut source);
+    let forge = manifest(&curseforge, "manifest.json");
+    assert_eq!(forge["files"].as_array().unwrap().len(), 1);
+    assert_eq!(forge["files"][0]["projectID"], 6);
+    assert!(entries(&curseforge).contains(&"overrides/mods/a.jar".to_owned()));
+}

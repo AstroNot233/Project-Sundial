@@ -52,7 +52,7 @@ pub(super) fn layout(pack: &ExportPack) -> Result<PackLayout, ExportError> {
     let mut bundled = Vec::new();
     for file in &pack.files {
         let disk_name = file.disk_name();
-        match &file.listed {
+        match &file.modrinth {
             Some(listed) => {
                 validate_hashes(listed)?;
                 files.push(File {

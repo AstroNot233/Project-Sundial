@@ -13,7 +13,7 @@ use axlauncher_event::{
 };
 use axlauncher_modpack::export as pack_export;
 use axlauncher_modpack::export::{
-    ExportFile, ExportFormat, ExportMetadata, ExportPack, ListedFile,
+    CurseForgeIds, ExportFile, ExportFormat, ExportMetadata, ExportPack, ModrinthFile,
 };
 use axlauncher_scheduler_backend::{Cancellation, Reply, SchedulerError};
 use axlauncher_spi::LoaderKind;
@@ -331,15 +331,16 @@ fn assemble(
     let mut export_files = Vec::with_capacity(files.len());
     for (index, file) in files.iter().enumerate() {
         let identity = identities.get(index).and_then(Option::as_ref);
-        let entry = listed_file(request.format, file, identity);
-        if entry.is_none() {
+        let (modrinth, curseforge) = references(request.format, file, identity);
+        if modrinth.is_none() && curseforge.is_none() {
             unlisted += 1;
         }
         export_files.push(ExportFile {
             path: file.path.clone(),
             disabled: file.disabled,
             size: file.size,
-            listed: entry,
+            modrinth,
+            curseforge,
         });
     }
     if unlisted > 0 {
@@ -370,27 +371,24 @@ fn loader(
     Ok(Some((kind, version.to_owned())))
 }
 
-fn listed_file(
+fn references(
     format: ModpackExportFormat,
     file: &Hashed,
     identity: Option<&Identity>,
-) -> Option<ListedFile> {
-    let identity = identity?;
-    let sha1 = file.sha1.as_str().to_owned();
-    let sha512 = file.sha512.clone();
+) -> (Option<ModrinthFile>, Option<CurseForgeIds>) {
+    let Some(identity) = identity else {
+        return (None, None);
+    };
     match format {
-        ModpackExportFormat::Modrinth => Some(ListedFile {
-            sha1,
-            sha512,
-            downloads: vec![identity.modrinth.clone()?],
-            curseforge: identity.curseforge,
-        }),
-        ModpackExportFormat::CurseForge => Some(ListedFile {
-            sha1,
-            sha512,
-            downloads: Vec::new(),
-            curseforge: Some(identity.curseforge?),
-        }),
+        ModpackExportFormat::Modrinth => {
+            let modrinth = identity.modrinth.clone().map(|url| ModrinthFile {
+                sha1: file.sha1.as_str().to_owned(),
+                sha512: file.sha512.clone(),
+                downloads: vec![url],
+            });
+            (modrinth, None)
+        }
+        ModpackExportFormat::CurseForge => (None, identity.curseforge),
     }
 }
 
