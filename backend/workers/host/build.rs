@@ -46,6 +46,15 @@ fn engine_sources(directory: &Path, sources: &mut Vec<String>) -> std::io::Resul
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    println!("cargo:rerun-if-env-changed=AXLAUNCHER_SMOKE_SEED_MAP");
+    if let Some(image) = env::var_os("AXLAUNCHER_SMOKE_SEED_MAP") {
+        let path = Path::new(&image).canonicalize()?;
+        println!(
+            "cargo:rustc-env=AXLAUNCHER_SEED_MAP_IMAGE={}",
+            path.display()
+        );
+        return Ok(());
+    }
     println!("cargo:rerun-if-changed=seed-map");
     println!("cargo:rerun-if-changed={ENGINE}");
     println!("cargo:rerun-if-env-changed=AXOLOTL_CUBIOMES_CC");

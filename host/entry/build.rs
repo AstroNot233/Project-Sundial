@@ -11,7 +11,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Err(env::VarError::NotPresent) => build_account_image(&out)?,
         Err(error) => return Err(error.into()),
     };
-    println!("cargo::rerun-if-changed={image}");
     fs::write(
         out.join("worker_images.rs"),
         format!("define_worker_images!({image:?});"),

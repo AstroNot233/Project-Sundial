@@ -19,6 +19,7 @@ const extensions: Record<string, string> = {
 
 interface Artifact {
   reason?: string;
+  env?: [string, string][];
   target?: { name?: string };
   filenames?: string[];
   executable?: string;
@@ -30,6 +31,7 @@ async function cargoArtifact(
   name: string,
   output: (message: Artifact) => string | undefined,
   env: NodeJS.ProcessEnv = process.env,
+  onBuildScript?: (message: Artifact) => void,
 ): Promise<string> {
   const cargo = spawn("cargo", [...args, "--message-format=json-render-diagnostics"], {
     cwd: root, env, stdio: ["inherit", "pipe", "inherit"],
@@ -43,6 +45,7 @@ async function cargoArtifact(
   for await (const line of lines) {
     const message = JSON.parse(line) as Artifact;
     if (message.message?.rendered) process.stderr.write(message.message.rendered);
+    if (message.reason === "build-script-executed") onBuildScript?.(message);
     if (message.reason === "compiler-artifact" && message.target?.name === name) {
       artifact = output(message) ?? artifact;
     }
@@ -123,6 +126,7 @@ async function main(args: string[]): Promise<number> {
       return exec(command, parameters, env);
     }
     if (mode === "smoke") {
+      let seedMap: string | undefined;
       const executable = await cargoArtifact(
         [
           "build", "--locked", "--profile", profile, "-p", desktop, "--bin", "axlauncher",
@@ -131,8 +135,12 @@ async function main(args: string[]): Promise<number> {
         "axlauncher",
         ({ executable }) => executable,
         env,
+        (message) => {
+          seedMap ??= message.env?.find(([key]) => key === "AXLAUNCHER_SEED_MAP_IMAGE")?.[1];
+        },
       );
-      return runEmbeddedSmoke(executable, env, rest);
+      if (!seedMap) throw new Error("Cargo did not report the embedded seed map image");
+      return runEmbeddedSmoke(executable, { ...env, AXLAUNCHER_SMOKE_SEED_MAP: seedMap }, rest);
     }
     const command = commands[mode];
     if (!command) throw new Error(`Unknown desktop command: ${mode}`);
