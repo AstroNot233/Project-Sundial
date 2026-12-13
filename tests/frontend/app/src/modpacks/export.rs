@@ -42,3 +42,6 @@ fn an_empty_pack_name_falls_back_to_a_stem() {
         "pack-pack.zip"
     );
 }
+
+#[path = "export/dialog_tests.rs"]
+mod dialog_tests;

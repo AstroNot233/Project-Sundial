@@ -444,6 +444,7 @@
   "instance-export.selected-only": "只看已选",
   "instance-export.restore": "恢复为分类选择",
   "instance-export.root": "实例",
+  "instance-export.open-folder": "打开 {name}",
   "instance-export.empty-folder": "这里没有可显示的文件。",
   "instance-export.truncated": "仅显示 {total} 项中的前 {shown} 项，搜索可以缩小范围。",
   "instance-export.name": "整合包名称",

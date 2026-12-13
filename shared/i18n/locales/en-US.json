@@ -444,6 +444,7 @@
   "instance-export.selected-only": "Selected only",
   "instance-export.restore": "Restore category selection",
   "instance-export.root": "Instance",
+  "instance-export.open-folder": "Open {name}",
   "instance-export.empty-folder": "No files to show here.",
   "instance-export.truncated": "Showing {shown} of {total}. Search to narrow the list.",
   "instance-export.name": "Pack name",

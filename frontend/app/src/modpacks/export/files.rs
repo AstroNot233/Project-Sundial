@@ -6,10 +6,10 @@
 use axlauncher_core::desktop::modpacks::{ExportCandidate, ExportSources, ModpackExportSnapshot};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    ActiveTheme, AnyElement, App, Button, CheckboxState, Context, Div, Icon, IconName, NoteTone,
-    TagKind, WeakEntity, Window, breadcrumb, breadcrumb_item, cart_note, cart_row, cart_row_name,
-    cart_row_text, compact_secondary_button, div, h_flex, quiet_checkbox, quiet_row_checkbox,
-    search_input, tag, v_flex,
+    ActiveTheme, AnyElement, App, Button, CheckboxState, Context, Div, Icon, IconName, ListRowKind,
+    NoteTone, TagKind, WeakEntity, Window, breadcrumb, breadcrumb_item, cart_note, cart_row,
+    cart_row_name, cart_row_text, compact_secondary_button, div, h_flex, list_icon_button,
+    quiet_checkbox, quiet_row_checkbox, search_input, tag, v_flex,
 };
 
 use super::selection::{FolderEntry, files_below, folder_entries, join, search};
@@ -113,7 +113,7 @@ impl ExportDialog {
             .on_click(cx.listener(move |dialog, _, _, cx| dialog.open_folder(path.clone(), cx)))
     }
 
-    fn open_folder(&mut self, folder: String, cx: &mut Context<'_, Self>) {
+    pub(super) fn open_folder(&mut self, folder: String, cx: &mut Context<'_, Self>) {
         self.folder = folder;
         super::changed(cx);
     }
@@ -214,20 +214,25 @@ impl ExportDialog {
         .on_change(move |state, _, _, cx| {
             set_folder(&view, &folder, state == CheckboxState::Checked, cx);
         });
-        let open = breadcrumb_item(("instance-export-open", index), name.to_owned(), false, cx)
-            .on_click(cx.listener(move |dialog, _, _, cx| dialog.open_folder(path.clone(), cx)));
+        let label = interpolate(tr(cx, "instance-export.open-folder"), &[("name", name)]);
+        let open = list_icon_button(
+            ("instance-export-open", index),
+            ListRowKind::Content,
+            IconName::ChevronRight,
+            label,
+            cx,
+        )
+        .on_click(cx.listener(move |dialog, _, _, cx| dialog.open_folder(path.clone(), cx)));
         cart_row(("instance-export-folder-row", index), index, cx)
             .items_center()
             .child(check)
             .child(Icon::new(IconName::Folder).text_color(cx.theme().muted_foreground))
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .items_start()
-                    .child(open)
-                    .child(cart_note(detail, NoteTone::Muted, None, cx)),
-            )
+            .child(cart_row_text(
+                cart_row_name(name.to_owned(), cx),
+                detail,
+                cx,
+            ))
+            .child(open)
             .into_any_element()
     }
 
@@ -281,7 +286,7 @@ impl ExportDialog {
             .into_any_element()
     }
 
-    fn set_file(&mut self, path: &str, selected: bool) {
+    pub(super) fn set_file(&mut self, path: &str, selected: bool) {
         let super::Load::Ready(snapshot) = &self.load else {
             return;
         };

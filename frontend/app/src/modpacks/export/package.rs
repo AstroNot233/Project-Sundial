@@ -26,7 +26,7 @@ const FORMATS: [ModpackExportFormat; 2] = [
 
 /// The metadata fields and archive format of the written pack.
 pub(super) struct PackageForm {
-    name: Entity<InputState>,
+    pub(super) name: Entity<InputState>,
     version: Entity<InputState>,
     author: Entity<InputState>,
     summary: Entity<InputState>,

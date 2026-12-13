@@ -127,7 +127,7 @@ impl ExportDialog {
         changed(cx);
     }
 
-    fn snapshot_read(
+    pub(super) fn snapshot_read(
         &mut self,
         result: Result<ModpackExportSnapshot, ModpackExportError>,
         cx: &mut Context<'_, Self>,

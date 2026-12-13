@@ -67,7 +67,16 @@ pub(crate) fn open_export(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let dialog = cx.new(|cx| ExportDialog::new(instance, requirements, services, window, cx));
+    let dialog = cx.new(|cx| {
+        let mut dialog = ExportDialog::idle(instance, requirements, services, window, cx);
+        dialog.start_load(cx);
+        dialog
+    });
+    present(dialog, submit, window, cx);
+}
+
+/// Shows one dialog entity, drawing its current step on every frame.
+fn present(dialog: Entity<ExportDialog>, submit: Submit, window: &mut Window, cx: &mut App) {
     open_quiet_dialog(window, cx, move |modal, window, cx| {
         let (title, body, footer) = dialog.update(cx, |dialog, cx| {
             (
@@ -160,7 +169,8 @@ struct ExportDialog {
 }
 
 impl ExportDialog {
-    fn new(
+    /// A dialog on its first step that has not started loading.
+    fn idle(
         instance: Instance,
         requirements: String,
         services: ExportServices,
@@ -171,7 +181,7 @@ impl ExportDialog {
         cx.observe(&search, |_, _, cx| cx.refresh_windows())
             .detach();
         let package = package::PackageForm::new(instance.name(), window, cx);
-        let mut dialog = Self {
+        Self {
             instance,
             requirements,
             services,
@@ -184,9 +194,7 @@ impl ExportDialog {
             selected_only: false,
             package,
             _loading: None,
-        };
-        dialog.start_load(cx);
-        dialog
+        }
     }
 
     fn title(&self, cx: &App) -> String {
