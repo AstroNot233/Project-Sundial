@@ -25,6 +25,7 @@ use axlauncher_ui::{Bounds, Palette, WindowBounds, WindowOptions, kit, px, size}
 
 use crate::i18n::tr;
 
+mod byte_size;
 mod content_cart;
 mod discover;
 mod event_subscriptions;

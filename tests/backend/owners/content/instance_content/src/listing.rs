@@ -70,6 +70,7 @@ fn version(id: &str, label: &str) -> VersionRecord {
         loaders: vec!["fabric".into()],
         game_versions: vec!["1.21.11".into()],
         dependencies: Vec::new(),
+        files: Vec::new(),
     }
 }
 

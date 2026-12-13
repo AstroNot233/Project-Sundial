@@ -13,6 +13,7 @@ use super::{
     ProjectRecord, UpdateKey, VersionRecord,
 };
 
+mod providers;
 mod upgrade;
 use super::columns::{project_ref, reference, version_ref};
 
@@ -381,6 +382,7 @@ fn version(
         .query_row([reference.as_str()], |row| read_version(row, reference)).optional()?;
     if let Some(version) = &mut version {
         version.dependencies = dependencies(connection, reference)?;
+        version.files = providers::version_files(connection, reference)?;
     }
     Ok(version)
 }
@@ -427,6 +429,7 @@ fn read_version(row: &Row<'_>, reference: &VersionRef) -> rusqlite::Result<Versi
         loaders: strings(row, 6)?,
         game_versions: strings(row, 7)?,
         dependencies: Vec::new(),
+        files: Vec::new(),
     })
 }
 

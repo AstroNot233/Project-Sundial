@@ -7,13 +7,13 @@ mod acquisition;
 mod archive;
 use archive::catalog;
 mod command;
+mod export;
 mod facade;
 mod finalize;
 mod identify;
 mod install;
 use acquisition::lock;
 mod options;
-mod progress;
 mod request;
 mod suspended;
 mod types;
@@ -23,9 +23,17 @@ mod upgrade;
 pub use axlauncher_domain::pack::PackLink;
 pub use catalog::CatalogPack;
 pub use catalog::PackUpdate;
+pub use export::{
+    ExportCandidate, ExportCategory, ExportGroup, ExportSources, ModpackExportCancellation,
+    ModpackExportError, ModpackExportFormat, ModpackExportMetadata, ModpackExportProgressEvent,
+    ModpackExportReply, ModpackExportRequest, ModpackExportResult, ModpackExportSnapshot,
+    ModpackExportSnapshotReply, ModpackExportStage, default_export_directory,
+};
 pub use facade::{ModpackClient, ModpackInspectReply, ModpackInstallReply};
-pub use progress::{ModpackGameStage, ModpackGameState, ModpackPackState, ModpackProgressEvent};
 pub use request::ModpackRequest;
+pub use types::progress::{
+    ModpackGameStage, ModpackGameState, ModpackPackState, ModpackProgressEvent,
+};
 pub use types::review::{
     PackGameChange, PackReviewGroup, PackReviewRow, PackUpgradeReview, ReviewDecision,
 };

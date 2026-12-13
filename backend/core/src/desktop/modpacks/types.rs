@@ -17,6 +17,7 @@ use axlauncher_scheduler_backend::{Cancellation, SchedulerError};
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
+pub(super) mod progress;
 pub(super) mod review;
 
 /// A selectable file in an inspected pack.

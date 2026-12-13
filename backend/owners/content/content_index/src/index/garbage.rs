@@ -55,4 +55,5 @@ DELETE FROM version WHERE version_ref NOT IN (
     UNION SELECT latest_version_ref FROM update_check WHERE latest_version_ref IS NOT NULL
 );
 DELETE FROM version_dependency WHERE version_ref NOT IN (SELECT version_ref FROM version);
+DELETE FROM version_file WHERE version_ref NOT IN (SELECT version_ref FROM version);
 ";

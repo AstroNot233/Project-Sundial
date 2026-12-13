@@ -303,6 +303,57 @@ The current download engine verifies SHA-1, while packwiz commonly uses
 SHA-256 for its index and metadata and can use other algorithms for payloads.
 [Crate ownership](crates.md) · [Download engine](../../backend/owners/download_engine/src/lib.rs)
 
+## Writing a pack from an instance
+
+`axlauncher_modpack::export` writes one launcher-managed workspace instance into
+a `.mrpack` or a CurseForge `.zip`. It receives classified files, each format's
+catalog reference and a caller-owned output sink, so it performs no discovery,
+hashing or network work.
+
+`core::desktop::modpacks` exports in two calls. The dialog first refreshes the
+instance content once, then reads a snapshot: the walked tree, sorted by the
+category rules in `export/categories.rs`, with each file's sources taken from
+the content cache and content index. The export call writes exactly the chosen
+paths. Neither call hashes files or makes a network request:
+
+- A cached SHA-1 counts only while the file's size and modification time match
+  its content cache row. A changed file is bundled, never listed by a stale
+  identity.
+- A CurseForge entry takes its project and file IDs from the content index, or
+  from the pack lock for files a pack installed.
+- A Modrinth entry takes the CDN URL and SHA-512 from the version files the
+  refresh stored beside each version record (`version_file`). A file without a
+  Modrinth-hosted URL and both digests is bundled.
+
+| Instance file | Standard `.mrpack` | CurseForge `.zip` |
+| --- | --- | --- |
+| Modrinth source, local SHA-1 matches the version file | `files[]` with both digests and the CDN URL | `overrides/` |
+| CurseForge source with project and file IDs | `overrides/` | `files[]` with `projectID` and `fileID` |
+| No catalog source | `overrides/` | `overrides/` |
+| Disabled above a Modrinth source | `files[]` under the `.disabled` name | `files[]` with `required: false` |
+| Disabled without a source | `overrides/`, suffix kept | same |
+
+- `env` stays absent, which both formats read as required on either side. The
+  content index stores no per-file side, and Modrinth's API does not publish one.
+- CurseForge names the 1.20.1 NeoForge build `1.20.1-<version>` and the `.mrpack`
+  dependency uses the bare loader version. An instance may have stored either
+  form, so the writer strips or restores only the game-version prefix.
+- A CurseForge entry is listed only when the local file already sits at a
+  content destination such as `mods/<name>`, because the format carries no path.
+  Files elsewhere are bundled instead.
+- Compressed containers are stored and other files deflated. The archive keeps
+  the reader's limits: 100 000 entries and 32 GiB of bundled files. The manifest
+  is written last.
+- The launcher data directories and the instance itself are refused as
+  destinations. The archive is staged beside its destination and renamed into
+  place, so a cancelled export leaves no partial file.
+- Only workspace instances are exported. A native instance whose content root is
+  shared with other instances would sweep their files too, and the caller gets
+  an explicit refusal instead of a wrong pack.
+- `DiagnosticDirectory` supplies every byte, so links and multiply linked files
+  never enter a pack. Files whose names are not portable are reported, not
+  written.
+
 ## Implications for Axolotl
 
 - The registered readers expose one `Pack` preview with a source tag and
@@ -355,6 +406,10 @@ SHA-256 for its index and metadata and can use other algorithms for payloads.
   documented override collisions separately from duplicate destinations in
   one layer. Stage new installs so failure or cancellation leaves existing
   data intact and does not publish a partially prepared profile.
+- Export reuses the reader's path, digest and limit rules in reverse. Write the
+  manifest last and refuse conflicting destinations. Launcher state, game
+  runtime, logs and credentials are protected and never offered. Worlds,
+  screenshots, the server list and personal records start unselected.
 - Verify with small fixtures that exercise the format-specific behavior. Cover
   Modrinth side filters, optional selection, alternative URLs, digest failure,
   and side-specific override precedence. Cover CurseForge pair matching,

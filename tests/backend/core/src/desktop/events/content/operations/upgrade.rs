@@ -68,6 +68,7 @@ fn record(id: &str, name: &str) -> VersionRecord {
         loaders: vec![],
         game_versions: vec![],
         dependencies: vec![],
+        files: Vec::new(),
     }
 }
 

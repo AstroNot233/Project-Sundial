@@ -27,7 +27,9 @@ pub use folders::{
 };
 mod instance_files;
 mod instance_folders;
-pub use instance_files::{DiagnosticDirectory, InstanceFileBlocker, InstanceFiles};
+pub use instance_files::{
+    DiagnosticDirectory, InstanceFileBlocker, InstanceFiles, InstanceTree, TreeFile,
+};
 mod game_marker;
 mod relocation;
 pub use game_marker::{GameMarker, workspace_games_running};
@@ -63,6 +65,20 @@ pub fn remove_database_files(path: &Path) -> io::Result<()> {
 }
 
 mod console_log;
+/// A platform directory a caller-owned save dialog can start from.
+pub fn user_directory() -> io::Result<PathBuf> {
+    let directory = dirs::download_dir()
+        .or_else(dirs::document_dir)
+        .or_else(dirs::home_dir)
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                "Cannot determine the system home directory.",
+            )
+        })?;
+    std::path::absolute(directory)
+}
+
 pub use console_log::open_instance_console_log;
 
 pub use axlauncher_storage_layout::{

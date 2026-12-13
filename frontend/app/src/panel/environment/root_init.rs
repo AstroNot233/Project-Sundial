@@ -4,6 +4,7 @@
 //! Values assembled while constructing the root view.
 
 use axlauncher_core::desktop::instance_model::{InstanceDiscovery, InstanceRoot};
+use axlauncher_core::desktop::modpacks::ModpackClient;
 use axlauncher_core::desktop::settings::{SettingsClient, ThemeChoice};
 use axlauncher_core::desktop::{content::ContentClient, events::DesktopEvents};
 use axlauncher_scheduler::FrontendScheduler;
@@ -32,6 +33,7 @@ pub(in crate::panel) struct RootInit {
     pub(in crate::panel) profile_creation: Entity<ProfileCreation>,
     pub(in crate::panel) theme: ThemeChoice,
     pub(in crate::panel) game_language: GameLanguageField,
+    pub(in crate::panel) modpacks: ModpackClient,
     pub(in crate::panel) modpack_attempts: Entity<ModpackAttempts>,
     pub(in crate::panel) download_sources: DownloadSources,
     pub(in crate::panel) accounts: Entity<AccountsPanel>,

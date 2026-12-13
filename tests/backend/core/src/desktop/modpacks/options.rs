@@ -206,6 +206,7 @@ fn seed_optional_identity(data: &axlauncher_storage::DataDir) {
         loaders: Vec::new(),
         game_versions: Vec::new(),
         dependencies: Vec::new(),
+        files: Vec::new(),
     };
     let lookup = Lookup {
         sha1: record.primary_sha1.clone().unwrap(),

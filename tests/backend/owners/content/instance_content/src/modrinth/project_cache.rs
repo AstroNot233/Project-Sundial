@@ -9,7 +9,7 @@ async fn authors_and_project_wide_latest_replace_together_after_success() {
     let (_root, index) = index();
     let hashes = [hash(2)];
     let catalog = Fake {
-        matched: Some(hashes[0].clone()),
+        matched: hashes.to_vec(),
         ..Fake::default()
     };
     assert_eq!(
@@ -28,7 +28,7 @@ async fn authors_and_project_wide_latest_replace_together_after_success() {
     );
     assert_eq!(first.latest.as_ref().unwrap().label, "latest");
     let failure = Fake {
-        team_fails: true,
+        failing_team_check: Some(1),
         ..Fake::default()
     };
     assert_eq!(
@@ -62,7 +62,7 @@ async fn resource_packs_are_identified_without_a_mod_loader_check() {
     let (_root, index) = index();
     let digest = hash(2);
     let catalog = Fake {
-        matched: Some(digest.clone()),
+        matched: vec![digest.clone()],
         ..Fake::default()
     };
     let target = Target::new(vec!["fabric".into()], "1.21.11".into(), Channel::Release);
@@ -74,7 +74,15 @@ async fn resource_packs_are_identified_without_a_mod_loader_check() {
         None,
     );
     assert_eq!(
-        run_hashes(&index, &catalog, [pack], Freshen::Expired, Some(&target)).await,
+        run_hashes(
+            &index,
+            &catalog,
+            [pack],
+            Freshen::Expired,
+            Some(&target),
+            None::<&UnusedCurseForge>,
+        )
+        .await,
         RemoteCoverage::Modrinth
     );
     assert!(catalog.compatible_requests.lock().unwrap().is_empty());
@@ -99,7 +107,7 @@ async fn compatible_updates_use_primary_files_and_cache_absence() {
         Channel::Release,
     );
     let catalog = Fake {
-        matched: Some(hashes[0].clone()),
+        matched: hashes.to_vec(),
         ..Fake::default()
     };
     for _ in 0..2 {

@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use axlauncher_content_index::{ContentIndex, Freshen, Target};
+use axlauncher_content_index::{ContentIndex, Freshen, IndexError, Target};
 use axlauncher_spi::modrinth::CatalogError;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -44,7 +44,12 @@ pub async fn identify_archives(
         let Some(modern) = modern else {
             return RemoteCoverage::Offline;
         };
-        match modrinth::refresh_matches(index, modern, hashes, Freshen::Expired).await {
+        let refresh = async {
+            let projects =
+                modrinth::refresh_matches(index, modern, hashes, Freshen::Expired).await?;
+            modrinth::refresh_projects(index, modern, projects, Freshen::Expired).await
+        };
+        match refresh.await {
             Ok(()) => RemoteCoverage::Modrinth,
             Err(error) => error.into(),
         }
@@ -82,7 +87,10 @@ pub async fn resolve(
     tokio::select! {
         biased;
         () = stop.cancelled() => RemoteCoverage::Offline,
-        result = work => result.unwrap_or_else(RemoteCoverage::from),
+        result = work => result.unwrap_or_else(|error| {
+            tracing::warn!(%error, "content refresh could not use the content index");
+            RemoteCoverage::IndexUnavailable
+        }),
     }
 }
 
@@ -109,10 +117,11 @@ async fn resolve_batches(
     index: ContentIndex,
     hashes: &mut mpsc::UnboundedReceiver<LocalHash>,
     context: ResolveContext<'_, impl ModrinthCatalog, impl CurseForgeCatalog, impl IconSource>,
-) -> Result<RemoteCoverage, ResolveError> {
+) -> Result<RemoteCoverage, IndexError> {
     let mut batcher = Batcher::new();
     let mut seen = BTreeMap::new();
     let mut forge = curseforge::Fallback::new(context.forge);
+    let mut failure = None;
     loop {
         let mut batch = batcher.receive(hashes).await;
         if batch.is_empty() {
@@ -120,10 +129,38 @@ async fn resolve_batches(
         }
         batch.sort_by_key(|hash| !hash.is_mod());
         batch.retain(|hash| hash.mark_seen(&mut seen));
-        context.resolve_batch(&index, &mut forge, batch).await?;
+        let batch_size = batch.len();
+        match context.resolve_batch(&index, &mut forge, batch).await {
+            Ok(()) => {}
+            Err(ResolveError::Index(error)) => return Err(error),
+            Err(error @ ResolveError::Remote(_)) => {
+                tracing::warn!(%error, batch_size, "Modrinth content refresh batch was incomplete");
+                failure = Some(combine_coverage(failure, error.into()));
+            }
+        }
     }
     database(index, |index| index.collect()).await?;
-    Ok(forge.coverage())
+    Ok(combine_coverage(failure, forge.coverage()))
+}
+
+fn combine_coverage(failure: Option<RemoteCoverage>, next: RemoteCoverage) -> RemoteCoverage {
+    use RemoteCoverage::RateLimited;
+
+    match (failure, next) {
+        (
+            Some(RateLimited {
+                retry_after_seconds,
+            }),
+            RateLimited {
+                retry_after_seconds: next,
+            },
+        ) => RateLimited {
+            retry_after_seconds: retry_after_seconds.max(next),
+        },
+        (_, limited @ RateLimited { .. }) => limited,
+        (Some(failure), _) => failure,
+        (None, coverage) => coverage,
+    }
 }
 
 impl<'a, M: ModrinthCatalog, C: CurseForgeCatalog, I: IconSource> ResolveContext<'a, M, C, I> {
@@ -139,11 +176,16 @@ impl<'a, M: ModrinthCatalog, C: CurseForgeCatalog, I: IconSource> ResolveContext
             .filter(|file| file.is_mod())
             .map(LocalHash::digest)
             .collect();
-        modrinth::refresh_matches(index, self.catalog, hashes.clone(), self.mode).await?;
+        let projects =
+            match modrinth::refresh_matches(index, self.catalog, hashes.clone(), self.mode).await {
+                Err(error @ ResolveError::Index(_)) => return Err(error),
+                result => result,
+            };
         forge
             .resolve(index, locals, self.target, self.mode, self.stop)
             .await?;
         self.report(ResolveProgress::LookupsProcessed(hashes.len()));
+        modrinth::refresh_projects(index, self.catalog, projects?, self.mode).await?;
         if let Some(target) = self.target.filter(|_| !mods.is_empty()) {
             modrinth::check_updates(index, self.catalog, mods, target.clone(), self.mode).await?;
             self.report(ResolveProgress::UpdatesChecked);

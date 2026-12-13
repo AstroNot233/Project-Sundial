@@ -254,9 +254,11 @@ impl RootView {
                     .children(self.instance_memory_button(entry, cx))
                     .children(self.instance_upgrade_button(entry, cx))
                     .children(self.instance_isolation_button(entry, cx))
+                    .children(self.instance_export_button(entry, cx))
                     .children(self.rename_instance_button(entry, cx))
                     .children(self.instance_folder_buttons(entry, cx)),
             )
+            .children(self.render_instance_export(entry, cx))
     }
 }
 

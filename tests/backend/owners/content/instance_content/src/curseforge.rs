@@ -9,7 +9,7 @@ use axlauncher_storage::DataDir;
 
 use super::*;
 use crate::ports::FingerprintMatches;
-use axlauncher_spi::curseforge::{FileFilters, ModLoaderType, Page, PageRequest};
+use axlauncher_spi::curseforge::{FileFilters, Mod, ModLoaderType, Page, PageRequest};
 
 const HASH: &str = "a9993e364706816aba3e25717850c26c9cd0d89d";
 const FINGERPRINT: u32 = 1_621_425_345;
@@ -185,7 +185,6 @@ async fn errors_skip_the_round_but_preserve_fingerprints_for_the_next_lookup() {
     for failure in [
         CatalogError::MissingApiKey,
         CatalogError::InvalidApiKey,
-        CatalogError::InvalidResponse,
         CatalogError::FingerprintIndexUnavailable,
         CatalogError::RateLimited {
             retry_after_seconds: 5,
@@ -197,6 +196,51 @@ async fn errors_skip_the_round_but_preserve_fingerprints_for_the_next_lookup() {
         miss(&index, &sha1);
         assert_skipped(&index, &path, stamp, &sha1, failure).await;
     }
+}
+
+#[tokio::test]
+async fn a_missing_project_does_not_lose_the_file_match_or_skip_the_next_batch() {
+    let (_root, index, path, stamp) = setup();
+    let sha1: Sha1 = HASH.parse().unwrap();
+    let catalog = Fake {
+        matches_pack: true,
+        ..Fake::default()
+    };
+    let mut fallback = Fallback::new(Some(&catalog));
+    let stop = CancellationToken::new();
+    let local = LocalHash::new(sha1.clone(), ResourceKind::Mod, path, Some(stamp), None);
+    fallback
+        .resolve(&index, vec![local], None, Freshen::Expired, &stop)
+        .await
+        .unwrap();
+    let session = index.session().unwrap();
+    let record = session.provider_matches(&[sha1]).unwrap().remove(0);
+    let found = record.curseforge.unwrap();
+    assert_eq!(found.project.id(), "5");
+    assert_eq!(found.version.id(), "1");
+
+    let another: Sha1 = OTHER_HASH.parse().unwrap();
+    session
+        .store_fingerprints(&[(another.clone(), FINGERPRINT + 1)])
+        .unwrap();
+    fallback
+        .resolve(
+            &index,
+            vec![LocalHash::synthetic(another.clone())],
+            None,
+            Freshen::Expired,
+            &stop,
+        )
+        .await
+        .unwrap();
+    assert_eq!(catalog.calls.load(Ordering::Relaxed), 2);
+    assert_eq!(fallback.coverage(), RemoteCoverage::CurseForgeSkipped);
+    assert!(
+        session
+            .lookup_needs(&[another], PLATFORM, Freshen::Expired)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 async fn assert_skipped(
