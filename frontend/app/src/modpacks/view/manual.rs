@@ -13,7 +13,7 @@ use axlauncher_ui::{
 
 use crate::i18n::tr;
 
-use crate::file_picker::choose_file;
+use axlauncher_ui::choose_file;
 
 #[derive(Default)]
 pub(crate) struct ManualDownloads {

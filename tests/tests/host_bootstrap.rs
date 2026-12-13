@@ -10,7 +10,7 @@ const HOST_ENTRY: &str = include_str!("../../host/entry/src/lib.rs");
 const CORE_BOOTSTRAP: &str = include_str!("../../backend/core/src/bootstrap.rs");
 const HOST_BOOTSTRAP: &str = include_str!("../../backend/core/src/host_bootstrap.rs");
 
-const WORKER_VARIABLES: [&str; 1] = ["AXLAUNCHER_ACCOUNT_IMAGE"];
+const HOST_BUILD: &str = include_str!("../../host/entry/build.rs");
 
 const PLATFORM_MAINS: [(&str, &str); 3] = [
     ("windows", include_str!("../../host/windows/src/main.rs")),
@@ -54,17 +54,9 @@ fn host_owns_bootstrap_and_frontend_handoff() {
 
 #[test]
 fn platform_shells_delegate_to_the_host_with_all_worker_images() {
-    assert_eq!(
-        HOST_ENTRY.matches("include_bytes!(env!(").count(),
-        WORKER_VARIABLES.len(),
-        "the host macro embeds exactly six worker images"
-    );
-    for variable in WORKER_VARIABLES {
-        assert!(
-            HOST_ENTRY.contains(&format!("\"{variable}\"")),
-            "the host macro embeds {variable}"
-        );
-    }
+    assert!(HOST_BUILD.contains("cargo::rerun-if-env-changed=AXLAUNCHER_ACCOUNT_IMAGE"));
+    assert!(HOST_ENTRY.contains("WorkerImages::new(include_bytes!($image))"));
+    assert!(!HOST_ENTRY.contains("env!(\"AXLAUNCHER_ACCOUNT_IMAGE\""));
     for (platform, main) in PLATFORM_MAINS {
         assert!(
             main.contains("axlauncher_host::run(IMAGES)"),

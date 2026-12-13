@@ -3,16 +3,14 @@
 
 //! The navigation sidebar and scrollable page layout.
 
-use axlauncher_core::desktop::{
-    content::ContentClient, events::DesktopEvents, instance_model::InstanceId,
-};
+use axlauncher_core::desktop::instance_model::InstanceId;
 #[cfg(feature = "dev-tools")]
 use axlauncher_ui::GroupBox;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    ActiveTheme, AnyElement, Button, Context, DesignIcon, Disableable, ElementId, Entity, Icon,
-    IconName, IntoElement, Label, Render, ScrollableElement, Sizable, StyledExt, Window, div,
-    h_flex, navigation_rail, navigation_tile, shell_title_bar, v_flex,
+    ActiveTheme, AnyElement, Button, Context, DesignIcon, Disableable, ElementId, Icon, IconName,
+    IntoElement, Label, Render, ScrollableElement, Sizable, StyledExt, Window, div, h_flex,
+    navigation_rail, navigation_tile, shell_title_bar, v_flex,
 };
 
 use crate::i18n::tr;
@@ -31,6 +29,7 @@ pub(super) enum Page {
     InstanceContent(InstanceId),
     Discover,
     Downloads,
+    Lab,
     Settings,
     #[cfg(feature = "dev-tools")]
     Debug,
@@ -46,6 +45,7 @@ impl Page {
             Self::InstanceContent(_) => tr(cx, "navigation.instance-content"),
             Self::Discover => tr(cx, "navigation.discover"),
             Self::Downloads => tr(cx, "navigation.downloads"),
+            Self::Lab => tr(cx, "navigation.lab"),
             Self::Settings => tr(cx, "navigation.settings"),
             #[cfg(feature = "dev-tools")]
             Self::Debug => tr(cx, "navigation.debug"),
@@ -61,6 +61,7 @@ impl Page {
             Self::InstanceContent(_) => "navigate-instance-content",
             Self::Discover => "navigate-discover",
             Self::Downloads => "navigate-downloads",
+            Self::Lab => "navigate-lab",
             Self::Settings => "navigate-settings",
             #[cfg(feature = "dev-tools")]
             Self::Debug => "navigate-debug",
@@ -76,6 +77,7 @@ impl Page {
             Self::InstanceContent(_) => DesignIcon::Package.into(),
             Self::Discover => DesignIcon::Compass.into(),
             Self::Downloads => DesignIcon::Download.into(),
+            Self::Lab => IconName::Globe.into(),
             Self::Settings => IconName::Settings.into(),
             #[cfg(feature = "dev-tools")]
             Self::Debug => IconName::SquareTerminal.into(),
@@ -85,56 +87,25 @@ impl Page {
     }
 }
 
+// Erase each button before collecting it: a full array of styled buttons
+// exhausts the Windows main-thread stack during an unoptimized first paint.
+fn primary_tiles(tile: impl Fn(Page) -> AnyElement, content: AnyElement) -> [AnyElement; 6] {
+    [
+        tile(Page::Home),
+        tile(Page::Discover),
+        tile(Page::Instances),
+        content,
+        tile(Page::Downloads),
+        tile(Page::Lab),
+    ]
+}
+
 impl RootView {
-    fn open_content_project(
-        &mut self,
-        _: &Entity<super::instances::ContentIndexDebug>,
-        project: &super::instances::OpenContentProject,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) {
-        let Some((provider, key)) = super::instances::discover_project(&project.0) else {
-            return;
-        };
-        self.navigate(Page::Discover, window, cx);
-        self.discover.update(cx, |discover, cx| {
-            discover.open_project(provider, key, window, cx)
-        });
-    }
-
-    pub(super) fn new_content_index(
-        events: DesktopEvents,
-        client: ContentClient,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) -> Entity<super::instances::ContentIndexDebug> {
-        let panel =
-            cx.new(|cx| super::instances::ContentIndexDebug::new(events, client, window, cx));
-        cx.subscribe_in(&panel, window, Self::open_content_project)
-            .detach();
-        cx.subscribe_in(&panel, window, Self::browse_instance_content)
-            .detach();
-        cx.subscribe(
-            &panel,
-            |view, _, feedback: &super::instances::ContentFeedback, cx| {
-                view.show_operation_success(feedback.0.clone());
-                cx.notify();
-            },
-        )
-        .detach();
-        panel
-    }
-
     fn render_sidebar(&self, cx: &Context<'_, Self>) -> AnyElement {
-        let primary = [
-            self.navigation_button(Page::Home, cx),
-            self.navigation_button(Page::Discover, cx),
-            self.navigation_button(Page::Instances, cx),
-            self.content_navigation_button(cx),
-            self.navigation_button(Page::Downloads, cx),
-        ]
-        .into_iter()
-        .map(IntoElement::into_any_element);
+        let primary = primary_tiles(
+            |page| self.navigation_button(page, cx).into_any_element(),
+            self.content_navigation_button(cx).into_any_element(),
+        );
         let footer = [
             Page::Settings,
             #[cfg(feature = "dev-tools")]
@@ -160,14 +131,20 @@ impl RootView {
     }
 
     pub(super) fn navigate(&mut self, page: Page, window: &mut Window, cx: &mut Context<'_, Self>) {
-        if page == Page::Instances && self.page != page {
+        let page_changed = self.page != page;
+        if page == Page::Instances && page_changed {
             self.check_instance_directories(cx);
         }
         if (self.page == Page::Downloads) != (page == Page::Downloads) {
             self.downloads
                 .update(cx, |view, cx| view.set_visible(page == Page::Downloads, cx));
         }
-        let page_changed = self.page != page;
+        if page_changed && page == Page::Lab {
+            self.lab
+                .update(cx, |lab, cx| lab.open(self.paths.clone(), cx));
+        } else if page_changed && self.page == Page::Lab {
+            self.lab.update(cx, |lab, cx| lab.close(cx));
+        }
         let content_was_open = self.content_surface_is_open();
         let discover_changed =
             page_changed && (self.page == Page::Discover || page == Page::Discover);
@@ -246,7 +223,10 @@ impl RootView {
 
     /// Pages that draw their own toolbar band edge to edge and manage their scrolling.
     fn page_is_full_bleed(&self) -> bool {
-        matches!(self.page, Page::Discover | Page::InstanceContent(_))
+        matches!(
+            self.page,
+            Page::Lab | Page::Discover | Page::InstanceContent(_)
+        )
     }
 
     fn render_operation_feedback(
@@ -286,6 +266,7 @@ impl RootView {
             Page::Instances => vec![self.render_instances(cx)],
             Page::InstanceContent(_) => vec![self.render_instance_content(cx)],
             Page::Discover => vec![self.discover.clone().into_any_element()],
+            Page::Lab => vec![self.lab.clone().into_any_element()],
             Page::Downloads => vec![self.downloads.clone().into_any_element()],
             Page::Settings => vec![
                 self.render_environment(self.render_language_picker(cx), cx),

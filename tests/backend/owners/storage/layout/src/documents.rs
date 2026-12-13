@@ -11,6 +11,7 @@ fn scoped_documents_lock_beside_their_files() {
     for (document, file_name, lock_name) in [
         (Document::Accounts, "accounts.json", "accounts.lock"),
         (Document::JavaCatalog, "javas.json", "javas.lock"),
+        (Document::SeedMap, "seed-map.json", "seed-map.lock"),
     ] {
         let _guard = data.lock_document(document).unwrap();
         assert_eq!(

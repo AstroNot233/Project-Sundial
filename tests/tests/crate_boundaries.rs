@@ -75,6 +75,7 @@ fn core_system(directory: &Path) -> bool {
                 "backend/owners",
                 "backend/owners/content",
                 "backend/owners/installation",
+                "backend/owners/minecraft",
             ]
             .iter()
             .any(|root| parent == Path::new(root))
@@ -130,10 +131,19 @@ fn core_edge(owner: &str, dependency: &str, target_dir: &Path) -> bool {
             matches!(dependency, "axlauncher_spi" | "axlauncher_storage_layout")
         }
         "axlauncher_core" => core_system(target_dir),
+        "axlauncher_seed_map" => matches!(dependency, "axlauncher_storage" | "axlauncher_worker"),
         "axlauncher_content_render" => dependency == "axlauncher_ui",
+        "axlauncher_lab" => matches!(
+            dependency,
+            "axlauncher_ui" | "axlauncher_core" | "axlauncher_i18n"
+        ),
         "axlauncher_frontend" => matches!(
             dependency,
-            "axlauncher_ui" | "axlauncher_core" | "axlauncher_content_render" | "axlauncher_i18n"
+            "axlauncher_ui"
+                | "axlauncher_core"
+                | "axlauncher_content_render"
+                | "axlauncher_i18n"
+                | "axlauncher_lab"
         ),
         "axlauncher_modpack" => dependency == "axlauncher_domain" || provider_contract(dependency),
         "axlauncher_minecraft_instances" => minecraft_instances_edge(dependency),
@@ -279,6 +289,42 @@ fn production_dependencies_respect_crate_boundaries() {
                 package.name, dependency.name
             );
         }
+    }
+}
+
+#[test]
+fn direct_cargo_build_tracks_account_worker_sources() {
+    let workspace = workspace();
+    let build = include_str!("../../host/entry/build.rs");
+    let mut pending = vec!["axlauncher_accounts"];
+    let mut visited = std::collections::HashSet::new();
+    while let Some(name) = pending.pop() {
+        if !visited.insert(name) {
+            continue;
+        }
+        let package = workspace
+            .packages
+            .iter()
+            .find(|pkg| pkg.name == name)
+            .unwrap();
+        let directory = package.manifest_path.parent().unwrap();
+        let relative = directory.strip_prefix(&workspace.workspace_root).unwrap();
+        assert!(
+            relative.ancestors().any(|input| {
+                let path = input.to_string_lossy().replace('\\', "/");
+                !path.is_empty() && build.contains(&format!("\"{path}\""))
+            }),
+            "The account image build does not track {}",
+            relative.display()
+        );
+        pending.extend(
+            package
+                .dependencies
+                .iter()
+                .filter(|dep| dep.kind.as_deref() != Some("dev"))
+                .filter(|dep| dep.name.starts_with("axlauncher_"))
+                .map(|dep| dep.name.as_str()),
+        );
     }
 }
 

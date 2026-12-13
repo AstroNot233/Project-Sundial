@@ -34,11 +34,13 @@ impl Images {
     }
 
     fn configure_services(self, executable: Result<PathBuf, String>) {
+        crate::seed_map::configure(executable.clone());
         account_client::configure(self.accounts, executable);
     }
 
     /// Stops intake for every embedded worker without waiting for reaping.
     pub fn begin_shutdown() -> WorkerShutdown {
+        crate::seed_map::close();
         let accounts = account_client::take_workers();
         for worker in &accounts {
             worker.close();
@@ -65,7 +67,7 @@ impl Images {
         else {
             return crate::server::startup_failed("invalid worker arguments");
         };
-        let Some(image) = [self.accounts]
+        let Some(image) = [self.accounts, crate::seed_map::IMAGE]
             .into_iter()
             .find(|image| image.matches(&kind))
         else {
@@ -82,6 +84,7 @@ pub struct WorkerShutdown {
 
 impl WorkerShutdown {
     pub fn reap(self) {
+        crate::seed_map::reap();
         for worker in self.accounts {
             worker.close_and_wait();
         }

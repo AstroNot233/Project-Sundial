@@ -105,6 +105,16 @@ fn record_worker_metric(events: &DesktopEvents, event: WorkerEvent) {
     if matches!(event.state, WorkerState::Reap { .. }) {
         metrics.counter(metric::WORKER_REAP).inc();
     }
+    // Busy and idle flip on every request, so they stay out of the default log.
+    if matches!(event.state, WorkerState::Busy | WorkerState::Idle) {
+        tracing::debug!(
+            worker_kind = ?event.kind,
+            worker_id = event.worker,
+            worker_state = state,
+            "embedded worker lifecycle"
+        );
+        return;
+    }
     tracing::info!(
         worker_kind = ?event.kind,
         worker_id = event.worker,

@@ -302,8 +302,8 @@ export const METRIC_DEFINITIONS: readonly MetricDefinition[] = [
   metric(
     "frontend_test_count",
     "floor",
-    "Code-only Rust test attributes under `tests/frontend/app/`.",
-    (snapshot) => rustTestsUnder(snapshot, "tests/frontend/app/"),
+    "Code-only Rust test attributes in the frontend app and Lab suites.",
+    (snapshot) => rustTestsUnder(snapshot, "tests/frontend/app/", "tests/frontend/lab/"),
   ),
   metric(
     "ui_component_test_count",

@@ -122,6 +122,18 @@ pub fn quiet_popover(
     cx: &App,
     content: impl IntoElement,
 ) -> AnyElement {
+    quiet_popover_at(id, trigger, Anchor::TopLeft, disabled, cx, content)
+}
+
+/// Opens the popover on the side named by nchor, for triggers near a window edge.
+pub fn quiet_popover_at(
+    id: impl Into<ElementId>,
+    trigger: Button,
+    anchor: Anchor,
+    disabled: bool,
+    cx: &App,
+    content: impl IntoElement,
+) -> AnyElement {
     if disabled {
         return trigger.disabled(true).into_any_element();
     }
@@ -134,5 +146,5 @@ pub fn quiet_popover(
         .text_color(cx.theme().popover_foreground)
         .child(content)
         .into_any_element();
-    crate::menu::anchored_element_popup(id.into(), trigger, Anchor::TopLeft, true, surface)
+    crate::menu::anchored_element_popup(id.into(), trigger, anchor, true, surface)
 }

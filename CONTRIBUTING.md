@@ -35,10 +35,13 @@ From the repository root, install the script dependencies, then build and run
 the launcher for your host platform:
 
 ```bash
+git submodule update --init vendor/cubiomes
 pnpm install --frozen-lockfile
 pnpm build
 pnpm dev
 ```
+
+The seed map builds the pinned [xpple/cubiomes](https://github.com/xpple/cubiomes) source. Windows builds require a matching MinGW GCC on PATH or `AXOLOTL_CUBIOMES_CC` pointing to the compiler.
 
 `pnpm build` runs [`scripts/desktop.ts`](scripts/desktop.ts) to build the
 current OS's release launcher. The script builds the host worker libraries
@@ -48,9 +51,12 @@ the current OS's platform shell. To start a specific development shell on its
 matching OS, use a command such as `pnpm dev:windows`. The three platform
 packages expose Turbo `build` and `dev` tasks. Cargo owns the Rust package
 dependencies, including the frontend, backend, workers, and tools.
-To invoke Cargo directly for a desktop package, run it through
-`node scripts/desktop.ts exec` so the artifacts are available. The standalone
-converter does not need this step.
+Direct Cargo invocations such as `cargo check --workspace --locked` build
+the account worker automatically using Node.js. The first invocation builds
+its dependencies in an isolated Cargo output directory to avoid holding the
+same build lock twice. `node scripts/desktop.ts exec` shares the existing
+desktop build cache. Packaging can supply a signed worker through
+`AXLAUNCHER_ACCOUNT_IMAGE`. The standalone converter needs no worker image.
 The Debug page and its diagnostic commands are not included by default. Use
 `node scripts/desktop.ts dev --features dev-tools` to opt in on your platform.
 Downloads and Instance Content are available in either build.

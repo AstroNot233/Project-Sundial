@@ -5,6 +5,7 @@
   description = "Axolotl Launcher";
 
   inputs = {
+    self.submodules = true;
     crane.url = "github:ipetkov/crane";
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     nixpkgs-old.url = "github:NixOS/nixpkgs/nixos-22.11";

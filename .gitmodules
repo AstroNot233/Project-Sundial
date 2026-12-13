@@ -1,0 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Axolotl Team
+# SPDX-License-Identifier: GPL-3.0-only
+
+[submodule "vendor/cubiomes"]
+	path = vendor/cubiomes
+	url = https://github.com/xpple/cubiomes.git

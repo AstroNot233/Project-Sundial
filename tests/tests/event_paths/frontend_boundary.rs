@@ -198,9 +198,12 @@ fn the_debug_route_and_download_port_require_dev_tools() {
 
 #[test]
 fn frontend_production_uses_only_the_desktop_facade_and_brand() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../frontend/app/src");
+    let frontend = Path::new(env!("CARGO_MANIFEST_DIR")).join("../frontend");
     let mut violations = Vec::new();
-    check(&root, &root, &mut violations);
+    for directory in ["app/src", "lab/src"] {
+        let root = frontend.join(directory);
+        check(&root, &root, &mut violations);
+    }
     violations.sort_unstable();
     assert!(
         violations.is_empty(),

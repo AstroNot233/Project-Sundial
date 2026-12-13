@@ -183,11 +183,10 @@ fn a_reload_retries_when_a_newer_settings_commit_was_already_rendered() {
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.apply_settings_commit(Some(&commit), window, cx);
-            view.finish_data_root(request.clone(), Ok(stale), window, cx);
+            view.finish_data_root(request, Ok(stale), window, cx);
         })
     });
-    futures::executor::block_on(load_data_root(&events, request)).unwrap();
-    app.run_until_parked();
+    wait_for_reload(&app, &view, &added);
     app.read(|cx| {
         let view = view.read(cx);
         assert_eq!(view.theme, ThemeChoice::Light);
@@ -195,6 +194,27 @@ fn a_reload_retries_when_a_newer_settings_commit_was_already_rendered() {
         assert_eq!(selected.location().directory(), added);
     });
     app.quit();
+}
+
+fn wait_for_reload(app: &TestAppContext, view: &Entity<RootView>, directory: &std::path::Path) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        app.run_until_parked();
+        let loaded = app.read(|cx| {
+            view.read(cx)
+                .instances
+                .selected()
+                .is_some_and(|selected| selected.location().directory() == directory)
+        });
+        if loaded {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "reload was not applied"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
 }
 
 #[test]

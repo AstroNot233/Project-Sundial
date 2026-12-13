@@ -11,6 +11,7 @@ mod native;
 mod path;
 mod process;
 mod protocol;
+pub mod seed_map;
 mod server;
 
 pub use account_client::{DesktopAccounts, ObserveCommit};

@@ -72,6 +72,7 @@ impl RootView {
         let component_preview = cx.new(|cx| component_preview::ComponentPreview::new(window, cx));
         Self {
             page: shell::Page::Home,
+            lab: cx.new(|cx| axlauncher_lab::LabHome::new(window, cx)),
             downloads: Self::new_downloads(&init.events, window, cx),
             discover: Self::new_discover(&loaded, &init.events, &init.modpack_attempts, window, cx),
             #[cfg(feature = "dev-tools")]

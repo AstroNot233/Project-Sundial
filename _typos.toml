@@ -6,6 +6,7 @@
 [files]
 extend-exclude = [
   "target/",
+  "vendor/cubiomes/",
   "node_modules/",
   "pnpm-lock.yaml",
   "Cargo.lock",
@@ -28,3 +29,5 @@ schem = "schem"
 [default.extend-identifiers]
 # GPUI's own spellings that are not English words.
 GPUI = "GPUI"
+# Cubiomes' stronghold piece code for a straight corridor.
+SHS = "SHS"

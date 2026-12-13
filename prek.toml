@@ -32,7 +32,8 @@ hooks = [
   { id = "check-illegal-windows-names" },
   { id = "check-symlinks" },
   { id = "destroyed-symlinks", stages = ["pre-commit"] },
-  { id = "forbid-new-submodules" },
+  # The seed map builds the xpple/cubiomes engine from its upstream checkout.
+  { id = "forbid-new-submodules", exclude = "^vendor/cubiomes$" },
   # The bundled CJK font keeps all glyphs available offline.
   { id = "check-added-large-files", args = ["--maxkb=4096"], exclude = "^frontend/ui/assets/NotoSansSC[.]ttf$", stages = ["pre-commit"] },
 

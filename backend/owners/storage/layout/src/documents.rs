@@ -13,6 +13,7 @@ pub enum Document {
     Settings,
     Locations,
     JavaCatalog,
+    SeedMap,
 }
 
 impl Document {
@@ -31,6 +32,7 @@ impl Document {
             Self::Settings => "settings",
             Self::Locations => "locations",
             Self::JavaCatalog => "javas",
+            Self::SeedMap => "seed-map",
         }
     }
 }
@@ -106,6 +108,10 @@ pub enum ManagedFile<'name> {
         extension: &'name str,
     },
     InstanceOptions,
+    /// A Java world's level.dat, relative to the world folder.
+    WorldLevelData,
+    /// Recent snapshots keep world generation settings beside level.dat.
+    WorldGenSettings,
     InstanceCrashReports,
     InstanceLatestLog,
     InstanceDebugLog,
@@ -173,6 +179,8 @@ impl ManagedFile<'_> {
                 directory.join(format!("{digest}.{extension}"))
             }
             Self::InstanceOptions => directory.join("options.txt"),
+            Self::WorldLevelData => directory.join("level.dat"),
+            Self::WorldGenSettings => directory.join("data/minecraft/world_gen_settings.dat"),
             Self::InstanceCrashReports => directory.join("crash-reports"),
             Self::InstanceLatestLog => directory.join("logs/latest.log"),
             Self::InstanceDebugLog => directory.join("logs/debug.log"),

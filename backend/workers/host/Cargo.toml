@@ -12,6 +12,7 @@ axlauncher_network = { workspace = true }
 axlauncher_network_spi = { workspace = true }
 axlauncher_observability = { workspace = true }
 axlauncher_storage = { workspace = true }
+hex = { workspace = true }
 libloading = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -19,6 +20,10 @@ tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros"] }
 tracing = { workspace = true }
 uuid = { workspace = true }
+
+[build-dependencies]
+axlauncher_storage = { workspace = true }
+cc = { workspace = true }
 
 [lints]
 workspace = true

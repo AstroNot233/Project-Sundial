@@ -6,14 +6,16 @@ use std::sync::{Arc, Mutex};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum WorkerKind {
     Accounts,
+    SeedMap,
 }
 
 impl WorkerKind {
-    pub const ALL: [Self; 1] = [Self::Accounts];
+    pub const ALL: [Self; 2] = [Self::Accounts, Self::SeedMap];
 
     pub const fn code(self) -> u64 {
         match self {
             Self::Accounts => 2,
+            Self::SeedMap => 3,
         }
     }
 }

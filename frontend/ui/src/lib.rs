@@ -20,11 +20,15 @@ mod controls;
 mod feedback;
 mod list;
 mod list_content;
+#[path = "shell/locale.rs"]
+mod locale;
 mod menu;
 mod overlays;
 mod palette;
 mod palette_colors;
 mod shell;
+#[path = "palette/surfaces.rs"]
+mod surfaces;
 mod tokens;
 
 // Enable the styled components' support for Base's observed elements in tests.
@@ -54,6 +58,7 @@ pub use controls::{
     search_input, secondary_button, square_icon_button, text_input, tonal_button, toolbar_divider,
     toolbar_surface,
 };
+pub use controls::{choose_directory, choose_file};
 pub use feedback::{ProgressState, QuietProgress, quiet_progress, quiet_toast, quiet_toast_action};
 
 pub use list::{
@@ -65,17 +70,21 @@ pub use list_content::{
     list_badge, list_description, list_game_version, list_loader, list_meta, list_meta_line,
     list_stat, list_stat_line, list_title, list_version,
 };
+pub use locale::{interface_locale, set_interface_locale};
 pub use menu::{
     QuietFilterItem, QuietFilterMenu, QuietMenu, QuietMenuItem, quiet_dropdown,
     quiet_filter_dropdown,
 };
-pub use overlays::{ConfirmationKind, open_quiet_confirmation, open_quiet_dialog, quiet_popover};
+pub use overlays::{
+    ConfirmationKind, open_quiet_confirmation, open_quiet_dialog, quiet_popover, quiet_popover_at,
+};
 pub use palette::Palette;
 pub use shell::{
     QuietTabs, TagKind, category_chip, edge_tabs, home_account, home_dock, home_dock_actions,
     home_stat, home_stats, home_version_block, home_version_loader, navigation_rail,
     navigation_tile, shell_title_bar, shell_window_options, tag,
 };
+pub use surfaces::SurfaceLevels;
 
 #[cfg(feature = "test-support")]
 pub use gpui_kit::base::test_support::snapshots as accessibility_snapshots;
@@ -99,7 +108,6 @@ pub use gpui_kit::component::{
     scroll::{ScrollableElement, ScrollableMask, Scrollbar, ScrollbarMode},
     select::{SearchableVec, SelectDelegate, SelectItem},
     separator::Separator,
-    set_locale as set_component_locale,
     sidebar::{Sidebar, SidebarMenu},
     skeleton::Skeleton,
     slider::{Slider, SliderEvent, SliderState},

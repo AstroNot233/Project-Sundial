@@ -157,7 +157,8 @@ export function todoMarkers(snapshot: RepositorySnapshot): MetricValue {
 
 export function rustTestsUnder(
   snapshot: RepositorySnapshot,
-  prefix: string,
+  ...prefixes: string[]
 ): MetricValue {
-  return scan(snapshot, rustFilesUnder(snapshot, prefix), TEST_ATTRIBUTE, true);
+  const files = prefixes.flatMap((prefix) => rustFilesUnder(snapshot, prefix));
+  return scan(snapshot, files, TEST_ATTRIBUTE, true);
 }

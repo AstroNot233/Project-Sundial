@@ -19,16 +19,19 @@ use axlauncher_core::host_bootstrap::{self as bootstrap, DataDirectory};
 
 pub use axlauncher_worker::Images as WorkerImages;
 
-/// Embeds the account worker image in the calling platform binary.
-#[macro_export]
-macro_rules! worker_images {
-    () => {
-        $crate::WorkerImages::new(include_bytes!(env!(
-            "AXLAUNCHER_ACCOUNT_IMAGE",
-            "Build the desktop launcher with pnpm build or pnpm dev."
-        )))
+macro_rules! define_worker_images {
+    ($image:literal) => {
+        /// The calling platform binary embeds the account worker at compile time.
+        #[macro_export]
+        macro_rules! worker_images {
+            () => {
+                $crate::WorkerImages::new(include_bytes!($image))
+            };
+        }
     };
 }
+
+include!(concat!(env!("OUT_DIR"), "/worker_images.rs"));
 
 /// Runs one launcher process in embedded worker or desktop mode.
 pub fn run(images: WorkerImages) -> std::process::ExitCode {

@@ -37,10 +37,10 @@ impl SidebarFixture {
 
 impl Render for SidebarFixture {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let primary = [Page::Home, Page::Instances, Page::Discover, Page::Downloads]
-            .into_iter()
-            .map(|page| self.tile(page, cx))
-            .chain([super::instance_content::idle_content_tile(cx).into_any_element()]);
+        let primary = super::primary_tiles(
+            |page| self.tile(page, cx),
+            super::instance_content::idle_content_tile(cx).into_any_element(),
+        );
         let footer = [
             Page::Settings,
             #[cfg(feature = "dev-tools")]
@@ -86,6 +86,10 @@ fn sidebar_uses_navigation_rail_tiles_and_updates_active_page() -> gpui::Result<
         assert_eq!(tile_checked(window, Page::Instances), Some(true));
     });
 
+    let lab = window
+        .update(|window, _| tile_bounds(&accessibility_snapshots(window), Page::Lab).center());
+    click_point(&mut window, lab);
+    window.update(|_, cx| assert_eq!(fixture.read(cx).active, Page::Lab));
     click_point(&mut window, settings_center);
     window.update(|_, cx| assert_eq!(fixture.read(cx).active, Page::Settings));
 

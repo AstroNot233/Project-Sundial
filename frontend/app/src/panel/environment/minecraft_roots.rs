@@ -12,10 +12,10 @@ use axlauncher_ui::{
 use std::path::{Path, PathBuf};
 
 use crate::{
-    file_picker::choose_directory,
     i18n::{interpolate, tr},
     panel::RootView,
 };
+use axlauncher_ui::choose_directory;
 
 impl RootView {
     pub(super) fn minecraft_root_controls(

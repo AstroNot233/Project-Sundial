@@ -25,8 +25,9 @@ members = [
   "backend/owners/java_discovery",
   "backend/owners/launch",
   "backend/owners/log_share",
-  "backend/owners/mc_version",
   "backend/owners/minecraft_instances",
+  "backend/owners/minecraft/seed_map",
+  "backend/owners/minecraft/version",
   "backend/owners/modpack",
   "backend/owners/network",
   "backend/owners/observability",
@@ -37,6 +38,7 @@ members = [
   "backend/workers/host",
   "frontend/app",
   "frontend/content-render",
+  "frontend/lab",
   "frontend/ui",
   "host/entry",
   "host/linux",
@@ -68,6 +70,7 @@ axlauncher_game_window = { path = "backend/owners/game_window" }
 axlauncher_log_share = { path = "backend/owners/log_share" }
 cap-fs-ext = "4.0.3"
 cap-std = "4.0.3"
+cc = "1.11.3"
 dirs = "7"
 embed-resource = "3.0.12"
 flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
@@ -116,6 +119,7 @@ xz2 = "0.1.7"
 # Archives: native extraction and modpack distribution inputs.
 zip = { version = "9.8.1", default-features = false }
 
+fastnbt = "2.6.3"
 quick-xml = "0.42.0"
 
 dunce = "1.0.5"
@@ -161,9 +165,10 @@ axlauncher_install = { path = "backend/owners/installation/install" }
 axlauncher_install_runtime = { path = "backend/owners/installation/install_runtime" }
 axlauncher_instance_content = { path = "backend/owners/content/instance_content" }
 axlauncher_java_discovery = { path = "backend/owners/java_discovery" }
+axlauncher_lab = { path = "frontend/lab" }
 axlauncher_launch = { path = "backend/owners/launch" }
 axlauncher_loader = { path = "backend/owners/installation/loader" }
-axlauncher_mc_version = { path = "backend/owners/mc_version" }
+axlauncher_mc_version = { path = "backend/owners/minecraft/version" }
 axlauncher_minecraft_instances = { path = "backend/owners/minecraft_instances" }
 axlauncher_mod_metadata = { path = "backend/owners/content/mod_metadata" }
 axlauncher_modpack = { path = "backend/owners/modpack" }
@@ -172,6 +177,7 @@ axlauncher_network_spi = { path = "backend/contracts/network_spi" }
 axlauncher_observability = { path = "backend/owners/observability" }
 axlauncher_scheduler = { path = "shared/scheduler" }
 axlauncher_scheduler_backend = { path = "shared/scheduler-backend" }
+axlauncher_seed_map = { path = "backend/owners/minecraft/seed_map" }
 axlauncher_spi = { path = "backend/contracts/spi" }
 axlauncher_state = { path = "backend/owners/state" }
 axlauncher_storage = { path = "backend/owners/storage" }
@@ -232,6 +238,11 @@ unused_must_use = "deny"
 [profile.dev]
 debug = 1
 
+# Unoptimized image decoding (fdeflate, image, image-webp, miniz_oxide, png)
+# made seed map artwork take seconds to appear in dev.
+[profile.dev.package.fdeflate]
+opt-level = 2
+
 # Optimize UI layout and rendering crates in dev so animations hold 60fps
 # without slowing down incremental workspace builds.
 [profile.dev.package.gpui-base]
@@ -241,6 +252,18 @@ opt-level = 2
 opt-level = 2
 
 [profile.dev.package.gpui-pre]
+opt-level = 2
+
+[profile.dev.package.image]
+opt-level = 2
+
+[profile.dev.package.image-webp]
+opt-level = 2
+
+[profile.dev.package.miniz_oxide]
+opt-level = 2
+
+[profile.dev.package.png]
 opt-level = 2
 
 [profile.dev.package.taffy]

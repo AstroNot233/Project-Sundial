@@ -21,7 +21,7 @@ use axlauncher_ui::{
 use crate::i18n::tr;
 
 use crate::event_subscriptions::PanelSubscriptions;
-use crate::file_picker::choose_file;
+use axlauncher_ui::choose_file;
 
 mod install_events;
 mod instance;

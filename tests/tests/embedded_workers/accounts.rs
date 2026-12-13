@@ -278,7 +278,7 @@ fn assert_launcher_restores_minecraft_selection(
 
 #[test]
 #[ignore = "run node scripts/desktop.ts smoke to supply the packaged desktop executable"]
-fn one_executable_loads_accounts_only_on_demand() {
+fn one_executable_loads_accounts_and_seed_map_on_demand() {
     let fixture = Fixture::new();
     let worker = fixture.accounts();
     assert!(!fixture.has_extracted_libraries());
@@ -322,6 +322,7 @@ fn one_executable_loads_accounts_only_on_demand() {
     let mut read = fixture.account(&worker, Action::Change(Change::Read));
     run(assert_account(&mut read));
     fixture.wait_for_cleanup();
+    super::assert_seed_map(&fixture);
 }
 
 #[test]

@@ -4,7 +4,9 @@
 //! The content page of one instance: its detail header, then the content tools
 //! and list, with a route into Discover bound to the instance.
 
-use axlauncher_core::desktop::instance_model::Instance;
+use axlauncher_core::desktop::{
+    content::ContentClient, events::DesktopEvents, instance_model::Instance,
+};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     AnyElement, App, Button, Context, DesignIcon, Disableable, Div, Entity, IconName, IntoElement,
@@ -22,6 +24,44 @@ use super::{Page, RootView};
 mod pack;
 
 impl RootView {
+    fn open_content_project(
+        &mut self,
+        _: &Entity<ContentIndexDebug>,
+        project: &super::super::instances::OpenContentProject,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some((provider, key)) = super::super::instances::discover_project(&project.0) else {
+            return;
+        };
+        self.navigate(Page::Discover, window, cx);
+        self.discover.update(cx, |discover, cx| {
+            discover.open_project(provider, key, window, cx)
+        });
+    }
+
+    pub(in crate::panel) fn new_content_index(
+        events: DesktopEvents,
+        client: ContentClient,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Entity<ContentIndexDebug> {
+        let panel = cx.new(|cx| ContentIndexDebug::new(events, client, window, cx));
+        cx.subscribe_in(&panel, window, Self::open_content_project)
+            .detach();
+        cx.subscribe_in(&panel, window, Self::browse_instance_content)
+            .detach();
+        cx.subscribe(
+            &panel,
+            |view, _, feedback: &super::super::instances::ContentFeedback, cx| {
+                view.show_operation_success(feedback.0.clone());
+                cx.notify();
+            },
+        )
+        .detach();
+        panel
+    }
+
     /// The Content tile opens the selected instance's content page.
     pub(super) fn content_navigation_button(&self, cx: &Context<'_, Self>) -> Button {
         let selected = self.selected_instance_id();
