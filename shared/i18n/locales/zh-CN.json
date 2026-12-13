@@ -1135,6 +1135,7 @@
   "seed-map.details.truncated": "已达到结构块数量上限，可能遗漏更多结构块。",
   "seed-map.details.underground": "地下",
   "seed-map.details.unresolved": "部分战利品子表缺失，清单不完整。",
+  "seed-map.details.loot-truncated": "战利品结果已达到上限，部分条目未显示。",
   "seed-map.details.unsupported": "引擎尚未实现此版本中该结构的更多详情。",
   "seed-map.details.unsupported-count": "不支持 {count} 个功能",
   "seed-map.details.unsupported-features": "不支持",

@@ -1135,6 +1135,7 @@
   "seed-map.details.truncated": "The structure reached the piece limit; additional pieces may be missing.",
   "seed-map.details.underground": "Underground",
   "seed-map.details.unresolved": "Some loot subtables are missing; this list is incomplete.",
+  "seed-map.details.loot-truncated": "The loot result reached its limit. Some entries are omitted.",
   "seed-map.details.unsupported": "The engine has no additional details for this structure in this version.",
   "seed-map.details.unsupported-count": "{count} features not supported",
   "seed-map.details.unsupported-features": "Not supported",

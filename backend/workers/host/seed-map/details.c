@@ -49,17 +49,13 @@ static int supports_pieces(int type, int mc) {
     }
 }
 
-static void add_loot(cJSON *result, const Piece *piece, int chest, int mc) {
-    LootTableContext *context = NULL;
-    const char *table = piece->lootTables[chest];
-    int supported = table && init_loot_table_name(&context, table, mc);
-    cJSON_ReplaceItemInObject(result, "supported", cJSON_CreateBool(supported));
-    cJSON *items = cJSON_AddArrayToObject(result, "items");
-    cJSON *unresolved = cJSON_AddArrayToObject(result, "unresolvedTables");
-    if (!supported || !context) return;
-    set_loot_seed(context, piece->lootSeeds[chest]);
-    generate_loot(context);
-    for (int i = 0; i < context->generated_item_count && i < 27; i++) {
+enum { LOOT_STACK_LIMIT = 27, LOOT_SUBTABLE_LIMIT = 8, LOOT_ENCHANTMENT_LIMIT = 16 };
+
+static void serialize_loot(cJSON *result, LootTableContext *context, cJSON *items, cJSON *unresolved) {
+    int truncated = context->generated_items_truncated || context->unresolved_subtables_truncated ||
+                    context->generated_item_count > LOOT_STACK_LIMIT ||
+                    context->unresolved_subtable_count > LOOT_SUBTABLE_LIMIT;
+    for (int i = 0; i < context->generated_item_count && i < LOOT_STACK_LIMIT; i++) {
         const ItemStack stack = context->generated_items[i];
         if (stack.count <= 0) continue;
         const char *name = get_item_name(context, stack.item);
@@ -68,7 +64,8 @@ static void add_loot(cJSON *result, const Piece *piece, int chest, int mc) {
         cJSON_AddStringToObject(item, "id", name);
         cJSON_AddNumberToObject(item, "count", stack.count);
         cJSON *enchantments = cJSON_AddArrayToObject(item, "enchantments");
-        for (int e = 0; e < stack.enchantment_count && e < 16; e++) {
+        if (stack.enchantment_count > LOOT_ENCHANTMENT_LIMIT) truncated = 1;
+        for (int e = 0; e < stack.enchantment_count && e < LOOT_ENCHANTMENT_LIMIT; e++) {
             cJSON *enchantment = cJSON_CreateObject();
             const char *name = get_enchantment_name(stack.enchantments[e].enchantment);
             cJSON_AddStringToObject(enchantment, "id", name ? name : "unknown");
@@ -81,9 +78,24 @@ static void add_loot(cJSON *result, const Piece *piece, int chest, int mc) {
         }
         cJSON_AddItemToArray(items, item);
     }
-    for (int i = 0; i < context->unresolved_subtable_count && i < 8; i++) {
+    const int end = context->subtable_count + context->unresolved_subtable_count;
+    for (int i = context->subtable_count; i < end && i < LOOT_SUBTABLE_LIMIT; i++) {
         cJSON_AddItemToArray(unresolved, cJSON_CreateString(context->unresolved_subtable_names[i]));
     }
+    if (truncated) cJSON_ReplaceItemInObject(result, "truncated", cJSON_CreateBool(1));
+}
+
+static void add_loot(cJSON *result, const Piece *piece, int chest, int mc) {
+    LootTableContext *context = NULL;
+    const char *table = piece->lootTables[chest];
+    int supported = table && init_loot_table_name(&context, table, mc);
+    cJSON_ReplaceItemInObject(result, "supported", cJSON_CreateBool(supported));
+    cJSON *items = cJSON_AddArrayToObject(result, "items");
+    cJSON *unresolved = cJSON_AddArrayToObject(result, "unresolvedTables");
+    if (!supported || !context) return;
+    set_loot_seed(context, piece->lootSeeds[chest]);
+    generate_loot(context);
+    serialize_loot(result, context, items, unresolved);
 }
 
 char *axolotl_seed_map_structure_details(
@@ -232,42 +244,13 @@ char *axolotl_seed_map_generate_loot(
     cJSON *result = cJSON_CreateObject();
     cJSON_AddBoolToObject(result, "supported", 1);
     cJSON_AddBoolToObject(result, "estimated", 1);
-    cJSON_AddBoolToObject(result, "truncated", context.generated_item_count > 27);
+    cJSON_AddBoolToObject(result, "truncated", 0);
     cJSON *items = cJSON_AddArrayToObject(result, "items");
     cJSON *unresolved = cJSON_AddArrayToObject(result, "unresolvedTables");
     cJSON_AddItemToArray(
         cJSON_AddArrayToObject(result, "limits"),
         cJSON_CreateString("loot_seed_estimated"));
-    for (int i = 0; i < context.generated_item_count && i < 27; i++) {
-        const ItemStack stack = context.generated_items[i];
-        const char *name = get_item_name(&context, stack.item);
-        if (stack.count <= 0 || !name) continue;
-        cJSON *item = cJSON_CreateObject();
-        cJSON_AddStringToObject(item, "id", name);
-        cJSON_AddNumberToObject(item, "count", stack.count);
-        cJSON *enchantments = cJSON_AddArrayToObject(item, "enchantments");
-        for (int e = 0; e < stack.enchantment_count && e < 16; e++) {
-            cJSON *enchantment = cJSON_CreateObject();
-            const char *enchantment_name =
-                get_enchantment_name(stack.enchantments[e].enchantment);
-            cJSON_AddStringToObject(
-                enchantment, "id", enchantment_name ? enchantment_name : "unknown");
-            cJSON_AddNumberToObject(enchantment, "level", stack.enchantments[e].level);
-            cJSON_AddItemToArray(enchantments, enchantment);
-        }
-        if (stack.mob_effect.duration > 0 && stack.mob_effect.effect >= 0 &&
-            stack.mob_effect.effect < EFFECT_NUM) {
-            cJSON_AddStringToObject(
-                item, "effect", MOB_EFFECTS[stack.mob_effect.effect].effect_name);
-            cJSON_AddNumberToObject(item, "duration", stack.mob_effect.duration);
-        }
-        cJSON_AddItemToArray(items, item);
-    }
-    for (int i = 0; i < context.unresolved_subtable_count && i < 8; i++) {
-        cJSON_AddItemToArray(
-            unresolved,
-            cJSON_CreateString(context.unresolved_subtable_names[i]));
-    }
+    serialize_loot(result, &context, items, unresolved);
     free_loot_table(&context);
     char *json = cJSON_PrintUnformatted(result);
     cJSON_Delete(result);

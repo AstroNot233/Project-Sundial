@@ -6,6 +6,9 @@
 use axlauncher_storage::WorkerLibrary;
 use std::{env, path::Path, process::Command};
 
+#[path = "build/loot_bounds.rs"]
+mod loot_bounds;
+
 const ENGINE: &str = "../../../vendor/cubiomes";
 
 /// Engine directories compiled into the worker; tests and tooling stay out.
@@ -47,6 +50,7 @@ fn engine_sources(directory: &Path, sources: &mut Vec<String>) -> std::io::Resul
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rerun-if-env-changed=AXLAUNCHER_SMOKE_SEED_MAP");
+    println!("cargo:rerun-if-env-changed=AXLAUNCHER_MACOS_SIGN_IDENTITY");
     if let Some(image) = env::var_os("AXLAUNCHER_SMOKE_SEED_MAP") {
         let path = Path::new(&image).canonicalize()?;
         println!(
@@ -56,6 +60,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     println!("cargo:rerun-if-changed=seed-map");
+    println!("cargo:rerun-if-changed=build/loot_bounds.rs");
     println!("cargo:rerun-if-changed={ENGINE}");
     println!("cargo:rerun-if-env-changed=AXOLOTL_CUBIOMES_CC");
     let out = env::var("OUT_DIR")?;
@@ -64,23 +69,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let engine = String::from(ENGINE);
     engine_sources(Path::new(&engine), &mut sources)?;
     sources.sort();
+    let loot_header = loot_bounds::prepare(Path::new(&out), &mut sources)?;
     let os = env::var("CARGO_CFG_TARGET_OS")?;
-    let mut compiler = if os == "windows" {
-        mingw()?
-    } else {
-        let mut command = cc::Build::new().get_compiler().to_command();
-        command.args([
-            "-fPIC",
-            if os == "macos" {
-                "-dynamiclib"
-            } else {
-                "-shared"
-            },
-        ]);
-        command
-    };
-
-    compiler
+    let built = compiler(&os)?
         .args([
             "-O3",
             "-g0", // The loot tables omit parameter names, which C2x allows.
@@ -89,20 +80,66 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "-I",
             ENGINE,
         ])
+        .arg("-I")
+        .arg(format!("{ENGINE}/loot"))
+        .arg("-include")
+        .arg(loot_header)
         .args(WORKER_SOURCES)
         .args(&sources)
         .arg("-lm")
         .arg("-o")
-        .arg(&image);
-    if !compiler.status()?.success() {
+        .arg(&image)
+        .status()?;
+    if !built.success() {
         return Err(
             "Cubiomes build failed; check git submodule update --init vendor/cubiomes".into(),
         );
+    }
+    if os == "macos" {
+        sign_seed_map(&image)?;
     }
     println!(
         "cargo:rustc-env=AXLAUNCHER_SEED_MAP_IMAGE={}",
         image.display()
     );
+    Ok(())
+}
+
+fn compiler(os: &str) -> Result<Command, Box<dyn std::error::Error>> {
+    if os == "windows" {
+        return mingw();
+    }
+    let mut command = cc::Build::new().get_compiler().to_command();
+    let link_mode = if os == "macos" {
+        "-dynamiclib"
+    } else {
+        "-shared"
+    };
+    command.args(["-fPIC", link_mode]);
+    Ok(command)
+}
+
+fn sign_seed_map(image: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let Some(identity) =
+        env::var_os("AXLAUNCHER_MACOS_SIGN_IDENTITY").filter(|value| !value.is_empty())
+    else {
+        return Ok(());
+    };
+    let signed = Command::new("codesign")
+        .args(["--force", "--sign"])
+        .arg(identity)
+        .arg(image)
+        .status()?;
+    if !signed.success() {
+        return Err("Could not sign the seed map worker".into());
+    }
+    let verified = Command::new("codesign")
+        .args(["--verify", "--strict"])
+        .arg(image)
+        .status()?;
+    if !verified.success() {
+        return Err("Could not verify the seed map worker signature".into());
+    }
     Ok(())
 }
 

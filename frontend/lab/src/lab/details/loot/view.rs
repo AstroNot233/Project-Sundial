@@ -66,6 +66,9 @@ impl Inspector {
         if !shown.loot.supported {
             parts.push(small(tr(cx, "seed-map.details.no-loot")));
         }
+        if shown.loot.truncated {
+            parts.push(small(tr(cx, "seed-map.details.loot-truncated")));
+        }
         if !shown.loot.unresolved_tables.is_empty() {
             let tables = shown.loot.unresolved_tables.iter();
             let tables = tables.map(|table| small(labels::table(table, cx)));

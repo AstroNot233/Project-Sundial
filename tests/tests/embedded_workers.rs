@@ -210,10 +210,40 @@ fn assert_seed_map(fixture: &Fixture) {
     }
     assert_seed_features(&renderer, &data);
     assert_city_models(&renderer, &data);
+    assert_loot_output_limits(&fixture.data);
     assert_profiles(&renderer, &data);
     assert_underground(&renderer, &data);
     drop(renderer);
     fixture.wait_for_cleanup();
+}
+
+fn assert_loot_output_limits(data: &DataDir) {
+    let worker = axlauncher_worker::seed_map::Renderer::acquire(0).unwrap();
+    for rolls in [27, 28] {
+        let table = serde_json::json!({
+            "pools": [{ "rolls": rolls, "entries": [{ "type": "minecraft:item", "name": "minecraft:bread" }] }],
+        });
+        let request = serde_json::json!({
+            "op": "loot", "seed": "1", "version": 12103, "dimension": 0,
+            "loot_seed": "1", "table": table.to_string(),
+        });
+        let reply = run(worker.call(data, request)).unwrap();
+        assert_eq!(reply["items"].as_array().unwrap().len(), 27);
+        assert_eq!(reply["truncated"], rolls > 27);
+    }
+    for count in [8, 9] {
+        let subtables = (0..count).map(|index| serde_json::json!({
+            "type": "minecraft:loot_table", "value": format!("minecraft:chests/test_{index}"),
+        })).collect::<Vec<_>>();
+        let table = serde_json::json!({ "pools": [{ "rolls": 1, "entries": subtables }] });
+        let request = serde_json::json!({
+            "op": "loot", "seed": "1", "version": 12103, "dimension": 0,
+            "loot_seed": "1", "table": table.to_string(),
+        });
+        let reply = run(worker.call(data, request)).unwrap();
+        assert_eq!(reply["unresolvedTables"].as_array().unwrap().len(), 8);
+        assert_eq!(reply["truncated"], count > 8);
+    }
 }
 
 fn assert_seed_features(
