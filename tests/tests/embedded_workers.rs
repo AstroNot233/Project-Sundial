@@ -365,11 +365,16 @@ fn assert_profiles(
 ) {
     use axlauncher_core::desktop::seed_map::Feature;
     let modern = run(renderer.profile(data, "1.21.3")).unwrap();
+    assert_eq!(modern.underground, [7, 3, 0]);
     assert_ne!(modern.features[0] & Feature::Village as u32, 0);
     assert_ne!(modern.features[1] & Feature::Fortress as u32, 0);
     assert!(modern.biomes.contains(&185) && modern.ores.contains(&0));
     let legacy = run(renderer.profile(data, "1.12.2")).unwrap();
     assert!(!legacy.biomes.contains(&185) && legacy.ores.is_empty());
+    for (version, expected) in [("1.13.2", [0; 3]), ("1.14", [7, 3, 0])] {
+        let profile = run(renderer.profile(data, version)).unwrap();
+        assert_eq!(profile.underground, expected, "{version}");
+    }
 }
 
 /// A modern Overworld chunk has caves, deepslate and ore candidates.

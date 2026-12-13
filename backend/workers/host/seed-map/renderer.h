@@ -46,6 +46,7 @@ void axolotl_seed_map_free_result(char *result);
 
 uint32_t axolotl_seed_map_structure_mask(int32_t mc, int32_t dimension);
 int32_t axolotl_seed_map_capability(int32_t mc, int32_t capability, int32_t value);
+int32_t axolotl_seed_map_supports_underground(int32_t mc, int32_t dimension);
 int32_t axolotl_seed_map_biome_at(uint64_t seed, int32_t minecraft_version, int32_t generator_flags,
     int32_t dimension, int32_t x, int32_t y, int32_t z);
 size_t axolotl_seed_map_scan_ores(uint64_t seed, int32_t mc, int32_t flags, int32_t dimension,

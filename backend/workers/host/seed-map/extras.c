@@ -142,7 +142,11 @@ int axolotl_seed_map_surface_heights(
 int32_t axolotl_seed_map_capability(int32_t mc, int32_t capability, int32_t value) {
     if (capability == 0) return biomeExists(mc, value);
     if (capability == 1) return (int32_t)axolotl_seed_map_structure_mask(mc, value);
-    if (capability == 3) return (mc >= MC_1_14 ? 1 : 0) | (mc >= MC_1_13 && value != DIM_END ? (value == DIM_NETHER ? 2 : 6) : 0);
+    if (capability == 3) {
+        if (!axolotl_seed_map_supports_underground(mc, value)) return 0;
+        enum { TERRAIN_LAYER = 1, CAVE_LAYER = 2, CANYON_LAYER = 4 };
+        return TERRAIN_LAYER | CAVE_LAYER | (value == DIM_OVERWORLD ? CANYON_LAYER : 0);
+    }
     if (capability == 2 && value >= 0 && value < 25) {
         if (value == 2 || value == 4) return mc >= MC_1_18;
         for (int i = 0; i < 7 && ore_groups[value][i] >= 0; i++) {

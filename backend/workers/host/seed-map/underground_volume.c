@@ -8,6 +8,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+int32_t axolotl_seed_map_supports_underground(int32_t mc, int32_t dimension) {
+    return mc >= MC_1_14 && (dimension == DIM_OVERWORLD || dimension == DIM_NETHER);
+}
+
 static uint64_t mix64(uint64_t value) {
     value ^= value >> 30;
     value *= UINT64_C(0xbf58476d1ce4e5b9);
@@ -21,7 +25,7 @@ int32_t axolotl_seed_map_underground_volume_surface(
     int32_t x, int32_t z, int32_t y, int32_t width, int32_t height,
     uint8_t *blocks, uint64_t length, int32_t *surface_heights
 ) {
-    if (mc < MC_1_14 || (dimension != DIM_OVERWORLD && dimension != DIM_NETHER) ||
+    if (!axolotl_seed_map_supports_underground(mc, dimension) ||
         width < 16 || width > 64 || width % 16 || height < 8 || height > 384 || height % 8 ||
         x < -30000000 || x > 30000000 - width || z < -30000000 || z > 30000000 - width ||
         x % 16 || z % 16 || !blocks || length != (uint64_t)width * width * height) return -1;
@@ -119,7 +123,7 @@ int32_t axolotl_seed_map_underground_chunk(
     int32_t x, int32_t z, uint8_t *blocks, uint64_t length,
     int32_t *surface_heights, uint64_t request_id, int32_t (*canceled)(uint64_t)
 ) {
-    if (mc < MC_1_14 || (dimension != DIM_OVERWORLD && dimension != DIM_NETHER) ||
+    if (!axolotl_seed_map_supports_underground(mc, dimension) ||
         x < -30000000 || x > 29999984 || z < -30000000 || z > 29999984 ||
         x % 16 || z % 16 || !blocks || !surface_heights) return -1;
     const int min_y = dimension == DIM_OVERWORLD && mc >= MC_1_18 ? -64 : 0;
