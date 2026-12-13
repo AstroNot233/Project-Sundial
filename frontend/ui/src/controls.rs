@@ -5,12 +5,14 @@
 //! normal events, accessibility, and state ownership.
 
 mod button;
+mod file_picker;
 mod input;
 mod select;
 mod toggle;
 mod tooltip;
 
 pub use button::Button;
+pub use file_picker::{choose_directory, choose_file};
 pub(crate) use input::menu_search_box;
 pub use input::{search_input, text_input};
 pub use select::{Select, SelectEvent, SelectState};

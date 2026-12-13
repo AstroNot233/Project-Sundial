@@ -20,6 +20,8 @@ mod controls;
 mod feedback;
 mod list;
 mod list_content;
+#[path = "shell/locale.rs"]
+mod locale;
 mod menu;
 mod overlays;
 mod palette;
@@ -54,6 +56,7 @@ pub use controls::{
     primary_button, quiet_checkbox, quiet_row_checkbox, quiet_tooltip, search_input,
     secondary_button, square_icon_button, text_input, tonal_button,
 };
+pub use controls::{choose_directory, choose_file};
 pub use feedback::{ProgressState, QuietProgress, quiet_progress, quiet_toast, quiet_toast_action};
 
 pub use list::{
@@ -65,6 +68,7 @@ pub use list_content::{
     list_badge, list_description, list_game_version, list_loader, list_meta, list_meta_line,
     list_stat, list_stat_line, list_title, list_version,
 };
+pub use locale::{interface_locale, set_interface_locale};
 pub use menu::{
     QuietFilterItem, QuietFilterMenu, QuietMenu, QuietMenuItem, quiet_dropdown,
     quiet_filter_dropdown,
@@ -104,7 +108,6 @@ pub use gpui_kit::component::{
     scroll::{ScrollableElement, ScrollableMask, Scrollbar, ScrollbarMode},
     select::{SearchableVec, SelectDelegate, SelectItem},
     separator::Separator,
-    set_locale as set_component_locale,
     sidebar::{Sidebar, SidebarMenu},
     skeleton::Skeleton,
     slider::{Slider, SliderEvent, SliderState},

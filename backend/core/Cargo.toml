@@ -45,7 +45,6 @@ axlauncher_storage = { workspace = true }
 axlauncher_worker = { workspace = true }
 futures = { workspace = true }
 jiff = { workspace = true }
-serde = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
 thiserror = { workspace = true }

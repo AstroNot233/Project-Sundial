@@ -59,6 +59,8 @@ pub mod modpacks;
 #[path = "desktop/workspace_relocation.rs"]
 pub mod workspace_relocation;
 pub use content_catalog::images as project_images;
+#[path = "seed_history.rs"]
+pub mod seed_history;
 pub mod seed_map;
 pub mod settings;
 #[path = "desktop/bootstrap/system_access.rs"]

@@ -20,7 +20,8 @@ use tokio::sync::mpsc;
 use super::{super::RootView, BrowseCreationDirectory, ProfileCreation};
 use crate::event_subscriptions::{LatestSubscription, subscribe_event, subscribe_latest};
 use crate::i18n::tr;
-use crate::{file_picker::choose_directory, ui_scheduler::submit_window_reply};
+use crate::ui_scheduler::submit_window_reply;
+use axlauncher_ui::choose_directory;
 
 impl ProfileCreation {
     pub(in crate::panel) fn set_directory_editing(

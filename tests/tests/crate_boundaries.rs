@@ -75,6 +75,7 @@ fn core_system(directory: &Path) -> bool {
                 "backend/owners",
                 "backend/owners/content",
                 "backend/owners/installation",
+                "backend/owners/minecraft",
             ]
             .iter()
             .any(|root| parent == Path::new(root))
@@ -132,9 +133,17 @@ fn core_edge(owner: &str, dependency: &str, target_dir: &Path) -> bool {
         "axlauncher_core" => core_system(target_dir),
         "axlauncher_seed_map" => matches!(dependency, "axlauncher_storage" | "axlauncher_worker"),
         "axlauncher_content_render" => dependency == "axlauncher_ui",
+        "axlauncher_lab" => matches!(
+            dependency,
+            "axlauncher_ui" | "axlauncher_core" | "axlauncher_i18n"
+        ),
         "axlauncher_frontend" => matches!(
             dependency,
-            "axlauncher_ui" | "axlauncher_core" | "axlauncher_content_render" | "axlauncher_i18n"
+            "axlauncher_ui"
+                | "axlauncher_core"
+                | "axlauncher_content_render"
+                | "axlauncher_i18n"
+                | "axlauncher_lab"
         ),
         "axlauncher_modpack" => dependency == "axlauncher_domain" || provider_contract(dependency),
         "axlauncher_minecraft_instances" => minecraft_instances_edge(dependency),

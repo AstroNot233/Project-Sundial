@@ -28,7 +28,6 @@ use crate::i18n::tr;
 mod content_cart;
 mod discover;
 mod event_subscriptions;
-mod file_picker;
 mod i18n;
 mod installation_progress;
 mod launches;

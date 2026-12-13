@@ -7,8 +7,6 @@ use profile::VersionProfile;
 use structure::{Container, Insight, loot::Loot};
 use underground::Volume;
 
-pub mod history;
-
 pub use axlauncher_seed_map::{
     Block, Dimension, Feature, InvalidSlice, LANES, Layers, Layout, Marker, Part, Region,
     TILE_SIZE, Tile, WORLD_LIMIT, World, discovery, ores, profile, structure, underground,

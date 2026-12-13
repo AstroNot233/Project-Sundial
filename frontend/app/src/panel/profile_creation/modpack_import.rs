@@ -14,7 +14,6 @@ use axlauncher_ui::{
     secondary_button,
 };
 
-use crate::file_picker::choose_file;
 use crate::i18n::{interpolate, tr};
 use crate::modpacks::attempts::{AttemptAction, AttemptOrigin};
 use crate::modpacks::{
@@ -23,6 +22,7 @@ use crate::modpacks::{
 };
 use crate::panel::RootView;
 use crate::ui_scheduler::submit_latest_window_reply;
+use axlauncher_ui::choose_file;
 
 const INSPECT_LOCAL: UiKey = "inspect-local-modpack";
 

@@ -54,7 +54,7 @@ SPDX-License-Identifier = "GPL-3.0-only"
 
 [[annotations]]
 path = [
-  "backend/owners/mc_version/**",
+  "backend/owners/minecraft/version/**",
   "backend/core/src/desktop/installation/preparation.rs",
   "backend/core/src/desktop/events/subscription.rs",
   "backend/core/src/desktop/instance_settings/tree_commands.rs",
@@ -81,7 +81,7 @@ path = [
   "frontend/app/src/modpacks/view/inspection.rs",
   "frontend/app/src/panel/profile_creation/modpack_import.rs",
   "shared/scheduler-backend/src/context.rs",
-  "tests/backend/owners/mc_version/**",
+  "tests/backend/owners/minecraft/version/**",
   "tests/backend/contracts/spi/src/mc_version.rs",
   "tests/backend/core/src/desktop/modpacks/facade.rs",
   "tests/backend/core/src/desktop/modpacks/inspect.rs",
@@ -116,7 +116,7 @@ path = [
   "backend/contracts/network_spi/src/lib.rs",
   "backend/contracts/spi/src/credentials.rs",
   "host/entry/**",
-  "backend/owners/seed_map/Cargo.toml",
+  "backend/owners/minecraft/seed_map/Cargo.toml",
   "backend/core/src/desktop/seed_map.rs",
   "scripts/desktop.ts",
   "scripts/tech-debt-client.ts",
@@ -125,9 +125,14 @@ path = [
   "tests/backend/owners/installation/install_runtime/**",
   "tests/backend/owners/java_discovery/**",
   "backend/core/src/desktop/instance_settings.rs",
-  "frontend/app/src/panel/lab/canvas/markers.rs",
-  "frontend/app/src/panel/lab/canvas/stream.rs",
-  "frontend/app/src/panel/lab/overlays/status.rs",
+  "frontend/lab/Cargo.toml",
+  "frontend/lab/src/lib.rs",
+  "frontend/lab/src/i18n.rs",
+  "tests/frontend/lab/src/lab_home.rs",
+  "frontend/lab/src/lab/canvas/markers.rs",
+  "frontend/lab/src/lab/canvas/stream.rs",
+  "frontend/lab/src/lab/overlays/status.rs",
+  "frontend/ui/src/shell/locale.rs",
   "frontend/app/src/panel/memory_edits.rs",
   "tests/backend/core/src/desktop/instance_settings.rs",
   "tests/backend/owners/state/src/profile/update.rs",
@@ -235,11 +240,11 @@ SPDX-FileCopyrightText = "NeoForged contributors"
 SPDX-License-Identifier = "LicenseRef-Loader-Marks"
 
 [[annotations]]
-path = "frontend/app/src/panel/lab/icons/**"
+path = "frontend/lab/src/lab/icons/**"
 SPDX-FileCopyrightText = ["Mojang Studios / Microsoft", "MinecraftSearch and respective artwork creators"]
 SPDX-License-Identifier = "LicenseRef-Third-Party-Assets"
 
 [[annotations]]
-path = "backend/owners/seed_map/src/assets/**"
+path = "backend/owners/minecraft/seed_map/src/assets/**"
 SPDX-FileCopyrightText = "Mojang Studios / Microsoft"
 SPDX-License-Identifier = "LicenseRef-Minecraft-Resources"

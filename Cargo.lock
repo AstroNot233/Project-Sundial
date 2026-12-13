@@ -724,7 +724,6 @@ dependencies = [
  "axlauncher_worker",
  "futures",
  "jiff",
- "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
@@ -803,17 +802,15 @@ dependencies = [
  "axlauncher_core",
  "axlauncher_event",
  "axlauncher_i18n",
+ "axlauncher_lab",
  "axlauncher_launch",
  "axlauncher_scheduler",
  "axlauncher_state",
  "axlauncher_storage",
  "axlauncher_ui",
- "fastrand",
  "futures",
  "gpui-pre",
- "image",
  "jiff",
- "serde",
  "serde_json",
  "tempfile",
  "tokio",
@@ -934,6 +931,21 @@ dependencies = [
  "axlauncher_storage",
  "dunce",
  "tempfile",
+]
+
+[[package]]
+name = "axlauncher_lab"
+version = "0.1.0"
+dependencies = [
+ "axlauncher_core",
+ "axlauncher_i18n",
+ "axlauncher_ui",
+ "fastrand",
+ "gpui-pre",
+ "image",
+ "serde",
+ "serde_json",
+ "tracing",
 ]
 
 [[package]]
