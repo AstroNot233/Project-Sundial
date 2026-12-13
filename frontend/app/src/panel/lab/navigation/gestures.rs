@@ -1,10 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::{
-    Lab,
-    camera::{MAX_SCALE, MIN_SCALE},
-};
+use super::Lab;
 use axlauncher_ui::{
     Context, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PinchEvent, Pixels, Point,
     ScrollDelta, ScrollEvent, Window,
@@ -105,7 +102,7 @@ impl Lab {
         } else if event.click_count == 2 {
             self.zoom(event.position, 2., window, cx);
         } else {
-            self.select_at(event.position, cx);
+            self.select_at(event.position, window, cx);
         }
         if !self.camera.bounds.contains(&event.position) {
             self.pointer = None;
@@ -141,62 +138,5 @@ impl Lab {
         self.sync_center(window, cx);
         self.refresh(cx);
         cx.stop_propagation();
-    }
-
-    pub(super) fn zoom(
-        &mut self,
-        anchor: Point<Pixels>,
-        factor: f64,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) {
-        if self.drag.is_some() {
-            return;
-        }
-        let scale = self
-            .zoom_target
-            .map_or(self.camera.scale, |(_, scale)| scale);
-        let target = (scale / factor).clamp(MIN_SCALE, MAX_SCALE);
-        if self.zoom_target.replace((anchor, target)).is_none() {
-            self.zoom_frame(window, cx);
-        }
-    }
-
-    fn zoom_frame(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        let Some((anchor, target)) = self.zoom_target else {
-            return;
-        };
-        let ratio = self.camera.scale / target;
-        let done = ratio.ln().abs() < 0.005;
-        self.camera
-            .zoom(anchor, if done { ratio } else { ratio.powf(0.36) });
-        if done {
-            self.zoom_target = None;
-            self.sync_center(window, cx);
-            self.refresh(cx);
-            return;
-        }
-        let next = cx.listener(|lab, _, window, cx| lab.zoom_frame(window, cx));
-        window.on_next_frame(move |window, cx| next(&(), window, cx));
-        cx.notify();
-    }
-
-    pub(super) fn center_on(
-        &mut self,
-        at: [i32; 2],
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) {
-        self.zoom_target = None;
-        self.camera.move_to(at.map(f64::from));
-        self.sync_center(window, cx);
-        self.refresh(cx);
-    }
-
-    pub(super) fn sync_center(&self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        let [east, south] = &self.coordinates;
-        let [x, z] = self.camera.center.map(|n| n.round().to_string());
-        east.update(cx, |field, cx| field.set_value(x, window, cx));
-        south.update(cx, |field, cx| field.set_value(z, window, cx));
     }
 }

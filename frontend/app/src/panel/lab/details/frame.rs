@@ -16,11 +16,7 @@ impl Inspector {
     fn header(&self, cx: &Context<'_, Self>) -> AnyElement {
         let title = features::marker_title(self.marker, cx);
         let [x, z] = self.marker.at;
-        let version = self
-            .owner
-            .upgrade()
-            .and_then(|lab| lab.read(cx).version_label(cx))
-            .unwrap_or_default();
+        let version = self.inputs.version;
         let close = square_icon_button(
             "close-structure",
             IconName::Close,

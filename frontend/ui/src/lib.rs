@@ -25,6 +25,7 @@ mod overlays;
 mod palette;
 mod palette_colors;
 mod shell;
+#[path = "palette/surfaces.rs"]
 mod surfaces;
 mod tokens;
 

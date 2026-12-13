@@ -3,7 +3,7 @@
 
 //! Close-up structure layouts: piece footprints drawn on the map and labelled badges.
 
-use super::{Lab, features, stage::icon_scale};
+use super::{Lab, features, markers::icon_scale};
 use axlauncher_core::desktop::seed_map::{Feature, Layout, Marker, Renderer, World};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
@@ -87,7 +87,6 @@ impl Lab {
         let [cx, cz] = self.camera.center;
         let mut found = self
             .tiles
-            .cache
             .iter()
             .filter(|(key, _)| key.scale == level && !key.preview)
             .flat_map(|(_, tile)| tile.markers.iter().copied())
@@ -297,7 +296,9 @@ impl Lab {
             .hover(|b| b.bg(surfaces.raised))
             .when(selected, |b| b.border_2().border_color(cx.theme().primary))
             .occlude()
-            .on_click(cx.listener(move |this, _, _, cx| this.select_marker(marker, cx)))
+            .on_click(
+                cx.listener(move |this, _, window, cx| this.select_marker(marker, window, cx)),
+            )
             .children(icon)
             .child(Label::new(features::marker_title(marker, cx)).truncate())
             .into_any_element()

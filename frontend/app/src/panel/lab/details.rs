@@ -15,7 +15,9 @@ use axlauncher_core::desktop::{
     data::DataRoot,
     seed_map::{Layout, Marker, Renderer, World},
 };
-use axlauncher_ui::{App, AppContext, Context, Pixels, Point, RenderImage, WeakEntity, Window};
+use axlauncher_ui::{
+    App, AppContext, Context, Entity, EventEmitter, InputState, Pixels, Point, RenderImage, Window,
+};
 use projection::Orbit;
 use std::sync::Arc;
 
@@ -28,8 +30,35 @@ pub(super) enum Tab {
     Loot,
 }
 
+enum Action {
+    Focus(Option<usize>),
+    Overlay(bool),
+    Repaint,
+    Close,
+    Visited,
+    Color(u32),
+    Copy,
+    Marker,
+}
+
+impl EventEmitter<Action> for Inspector {}
+
+struct InspectorInputs {
+    name: Entity<InputState>,
+    version: &'static str,
+    items: Entity<Arc<super::items::Items>>,
+    state: Box<dyn Fn(&App) -> MarkerState>,
+}
+
+#[derive(Default)]
+struct MarkerState {
+    done: bool,
+    drafting: bool,
+    color: u32,
+}
+
 pub(super) struct Inspector {
-    owner: WeakEntity<Lab>,
+    inputs: InspectorInputs,
     marker: Marker,
     /// Absent only in tests that never query the engine.
     source: Option<(DataRoot, World)>,
@@ -63,22 +92,90 @@ impl Lab {
     }
 
     /// Opens the structure inspector; the spawn point has no structure and uses the popup.
-    pub(super) fn select_marker(&mut self, marker: Marker, cx: &mut Context<'_, Self>) {
+    pub(super) fn select_marker(
+        &mut self,
+        marker: Marker,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
         self.pin = Some(marker.at);
         self.details = None;
         self.drafting = false;
         if marker.kind == axlauncher_core::desktop::seed_map::Feature::Spawn {
-            self.pick = super::popup::Pick::Spawn;
+            self.pick = super::Pick::Spawn;
             return;
         }
-        self.pick = super::popup::Pick::Feature(marker);
+        self.pick = super::Pick::Feature(marker);
         self.part_focus = None;
         let (Some(root), Some(world)) = (self.root.clone(), self.world) else {
             return;
         };
+        let inputs = self.inspector_inputs(marker, cx);
+        let panel = cx.new(|cx| Inspector::new(inputs, marker, root, world, cx));
+        self.bind_inspector(panel, window, cx);
+    }
+
+    fn inspector_inputs(&self, marker: Marker, cx: &Context<'_, Self>) -> InspectorInputs {
         let owner = cx.weak_entity();
-        let panel = cx.new(|cx| Inspector::new(owner, marker, root, world, cx));
+        let state = Box::new(move |cx: &App| {
+            owner
+                .upgrade()
+                .map(|lab| lab.read(cx).marker_state(marker, cx))
+                .unwrap_or_default()
+        });
+        InspectorInputs {
+            name: self.marker_name.clone(),
+            version: self.version_label(cx).unwrap_or_default(),
+            items: self.items.clone(),
+            state,
+        }
+    }
+
+    fn marker_state(&self, marker: Marker, cx: &App) -> MarkerState {
+        MarkerState {
+            done: self.is_completed(marker, cx),
+            drafting: self.drafting,
+            color: self.marker_color,
+        }
+    }
+
+    fn bind_inspector(
+        &mut self,
+        panel: Entity<Inspector>,
+        window: &Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        cx.subscribe_in(&panel, window, Self::inspect_action)
+            .detach();
         self.details = Some(panel);
+    }
+
+    fn inspect_action(
+        &mut self,
+        panel: &Entity<Inspector>,
+        action: &Action,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if self.details.as_ref() != Some(panel) {
+            return;
+        }
+        let marker = panel.read(cx).marker;
+        match *action {
+            Action::Focus(index) => self.part_focus = index,
+            Action::Overlay(enabled) => self.show_projection(enabled, marker, window, cx),
+            Action::Repaint => (),
+            Action::Close => {
+                self.details = None;
+                self.pin = None;
+            }
+            Action::Visited => self.toggle_completed(marker, cx),
+            Action::Color(color) => self.marker_color = color,
+            Action::Copy => self.copy_teleport(marker.at, None, window, cx),
+            Action::Marker if self.drafting => self.add_marker(marker.at, window, cx),
+            Action::Marker => self.drafting = true,
+        }
+        cx.notify();
     }
 }
 
@@ -92,10 +189,11 @@ impl Lab {
         &mut self,
         marker: Marker,
         index: usize,
+        window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
         if self.selected_marker() != Some(marker) || self.details.is_none() {
-            self.select_marker(marker, cx);
+            self.select_marker(marker, window, cx);
         }
         self.part_focus = Some(index);
         if let Some(panel) = self.details.clone() {
@@ -107,7 +205,7 @@ impl Lab {
 
 impl Inspector {
     fn new(
-        owner: WeakEntity<Lab>,
+        inputs: InspectorInputs,
         marker: Marker,
         root: DataRoot,
         world: World,
@@ -126,18 +224,18 @@ impl Inspector {
                 .unwrap_or_else(|error| tracing::debug!(%error,"Structure inspector closed"));
         })
         .detach();
-        Self::pending(owner, marker, Some((root, world)), cx)
+        Self::pending(inputs, marker, Some((root, world)), cx)
     }
 
     fn pending(
-        owner: WeakEntity<Lab>,
+        inputs: InspectorInputs,
         marker: Marker,
         source: Option<(DataRoot, World)>,
         cx: &mut Context<'_, Self>,
     ) -> Self {
         cx.on_release(|panel, cx| panel.discard_image(cx)).detach();
         Self {
-            owner,
+            inputs,
             marker,
             source,
             tab: Tab::default(),
@@ -167,12 +265,7 @@ impl Inspector {
     /// Focuses one piece in the 3D view and on the map.
     pub(super) fn set_focus(&mut self, index: Option<usize>, cx: &mut Context<'_, Self>) {
         self.reset_focus(index);
-        self.owner
-            .update(cx, |lab, cx| {
-                lab.part_focus = index;
-                cx.notify();
-            })
-            .unwrap_or_else(|error| tracing::debug!(%error, "Map released"));
+        cx.emit(Action::Focus(index));
         self.redraw(cx);
     }
 
@@ -197,9 +290,7 @@ impl Inspector {
 
     fn redraw(&mut self, cx: &mut Context<'_, Self>) {
         if self.overlay {
-            self.owner
-                .update(cx, |_, cx| cx.notify())
-                .unwrap_or_else(|error| tracing::debug!(%error,"Map released"));
+            cx.emit(Action::Repaint);
         }
         cx.notify();
         let Some(layout) = self.layout.clone() else {
@@ -230,18 +321,6 @@ impl Inspector {
         }
     }
 
-    /// Runs `edit` on the map that owns this panel.
-    fn with_lab(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-        edit: impl FnOnce(&mut Lab, &mut Window, &mut Context<'_, Lab>),
-    ) {
-        self.owner
-            .update(cx, |lab, cx| edit(lab, window, cx))
-            .unwrap_or_else(|error| tracing::debug!(%error, "Map released"));
-    }
-
     fn set_tab(&mut self, tab: Tab, cx: &mut Context<'_, Self>) {
         self.tab = tab;
         self.load_loot(cx);
@@ -249,25 +328,12 @@ impl Inspector {
     }
 
     fn close(&self, cx: &mut Context<'_, Self>) {
-        self.owner
-            .update(cx, |lab, cx| {
-                lab.details = None;
-                lab.pin = None;
-                cx.notify();
-            })
-            .unwrap_or_else(|error| tracing::debug!(%error,"Map released"));
+        cx.emit(Action::Close);
     }
 
-    fn toggle_overlay(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+    fn toggle_overlay(&mut self, cx: &mut Context<'_, Self>) {
         self.overlay = !self.overlay;
-        let marker = self.marker;
-        let enabled = self.overlay;
-        self.owner
-            .update(cx, |lab, cx| {
-                lab.show_projection(enabled, marker, window, cx);
-                cx.notify();
-            })
-            .unwrap_or_else(|error| tracing::debug!(%error,"Map released"));
+        cx.emit(Action::Overlay(self.overlay));
         cx.notify();
     }
 }

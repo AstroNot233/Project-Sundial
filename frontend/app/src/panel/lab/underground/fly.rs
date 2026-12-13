@@ -182,7 +182,7 @@ impl Fly {
             return;
         }
         self.ticking = true;
-        cx.spawn(async move |view, cx| ticker(view, cx).await)
+        cx.spawn(async move |view, cx| Self::ticker(view, cx).await)
             .detach();
     }
 
@@ -260,12 +260,14 @@ fn first_boundary(origin: f64, cell: i32, direction: f64) -> f64 {
     (edge - origin) / direction
 }
 
-async fn ticker(view: axlauncher_ui::WeakEntity<Fly>, cx: &mut axlauncher_ui::AsyncApp) {
-    let mut going = true;
-    while going {
-        cx.background_executor().timer(FRAME).await;
-        going = view
-            .update(cx, |fly, cx| fly.tick_frame(cx))
-            .unwrap_or(false);
+impl Fly {
+    async fn ticker(view: axlauncher_ui::WeakEntity<Fly>, cx: &mut axlauncher_ui::AsyncApp) {
+        let mut going = true;
+        while going {
+            cx.background_executor().timer(FRAME).await;
+            going = view
+                .update(cx, |fly, cx| fly.tick_frame(cx))
+                .unwrap_or(false);
+        }
     }
 }

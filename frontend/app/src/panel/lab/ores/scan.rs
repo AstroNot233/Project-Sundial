@@ -3,8 +3,8 @@
 
 //! Center-first ore scans of the viewport in cancellable batches, as the original ore layer.
 
-use super::{Hit, ORE_MAX_SCALE, ORES, OreLayer, ScanKey, scan_budget};
-use crate::panel::lab::{Lab, mode::Mode};
+use super::ores::{Hit, ORE_MAX_SCALE, ORES, scan_budget};
+use crate::panel::lab::{Lab, Mode};
 use axlauncher_core::desktop::data::DataRoot;
 use axlauncher_core::desktop::seed_map::{
     InvalidSlice, LANES, Renderer, World,
@@ -12,10 +12,12 @@ use axlauncher_core::desktop::seed_map::{
 };
 use axlauncher_ui::{AppContext, AsyncApp, Context, WeakEntity};
 use std::{
-    collections::{BTreeSet, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     time::Duration,
 };
 
+const CACHE_LIMIT: usize = 6_000;
+const CACHE_TARGET: usize = 5_400;
 const SCAN_BATCH: usize = 8;
 /// Panning restarts the scan; it waits this long for the view to settle.
 const SCAN_DELAY: Duration = Duration::from_millis(180);
@@ -47,27 +49,28 @@ struct Scan {
     generation: u64,
 }
 
-async fn run_scan(scan: Scan, view: WeakEntity<Lab>, cx: &mut AsyncApp) {
-    cx.background_executor().timer(SCAN_DELAY).await;
-    for batch in scan.missing.chunks(SCAN_BATCH) {
-        let job = scan_batch(
-            scan.root.clone(),
-            scan.world,
-            scan.kinds.clone(),
-            batch.to_vec(),
-        );
-        let scanned = cx.background_spawn(job).await;
-        let generation = scan.generation;
-        let keep = view.update(cx, |lab, cx| lab.ores_scanned(generation, scanned, cx));
-        if !keep.unwrap_or(false) {
-            break;
+impl Lab {
+    async fn run_scan(scan: Scan, view: WeakEntity<Lab>, cx: &mut AsyncApp) {
+        cx.background_executor().timer(SCAN_DELAY).await;
+        let mut batches = scan.missing.chunks(SCAN_BATCH);
+        let mut active = true;
+        while active && let Some(batch) = batches.next() {
+            let job = scan_batch(
+                scan.root.clone(),
+                scan.world,
+                scan.kinds.clone(),
+                batch.to_vec(),
+            );
+            let scanned = cx.background_spawn(job).await;
+            let generation = scan.generation;
+            let keep = view.update(cx, |lab, cx| lab.ores_scanned(generation, scanned, cx));
+            active = keep.unwrap_or(false);
         }
     }
 }
 
 /// Chunks touching the view, optionally sorted nearest the center first.
-fn viewport_chunks(lab: &Lab, sorted: bool) -> Vec<[i32; 2]> {
-    let camera = lab.camera;
+fn viewport_chunks(camera: super::Camera, sorted: bool) -> Vec<[i32; 2]> {
     let [left, top] = camera.world(camera.bounds.origin);
     let [right, bottom] = camera.world(camera.bounds.bottom_right());
     let chunk = |v: f64| (v.floor() as i32).div_euclid(16);
@@ -83,7 +86,98 @@ fn viewport_chunks(lab: &Lab, sorted: bool) -> Vec<[i32; 2]> {
     chunks
 }
 
-impl OreLayer {
+/// What a scan context depends on; a change discards the chunk cache.
+#[derive(Clone, PartialEq, Eq)]
+struct ScanKey {
+    world: axlauncher_core::desktop::seed_map::World,
+    kinds: BTreeSet<OreKind>,
+}
+
+/// Chunk cache and scan progress for the active viewport.
+#[derive(Default)]
+pub(super) struct OreScan {
+    cache: HashMap<[i32; 2], Vec<Hit>>,
+    key: Option<ScanKey>,
+    generation: u64,
+    scanning: bool,
+    truncated: bool,
+    processed: usize,
+    total: usize,
+    failed: bool,
+    hits: Vec<Hit>,
+}
+
+impl OreScan {
+    pub fn stop(&mut self) {
+        self.generation += 1;
+        self.scanning = false;
+    }
+
+    fn prune(&mut self, center: [i32; 2]) {
+        if self.cache.len() <= CACHE_LIMIT {
+            return;
+        }
+        let distance = |[cx, cz]: [i32; 2]| {
+            let (dx, dz) = (i64::from(cx - center[0]), i64::from(cz - center[1]));
+            dx * dx + dz * dz
+        };
+        let mut chunks = self.cache.keys().copied().collect::<Vec<_>>();
+        chunks.sort_by_key(|&chunk| std::cmp::Reverse(distance(chunk)));
+        let excess = self.cache.len() - CACHE_TARGET;
+        for chunk in chunks.into_iter().take(excess) {
+            self.cache.remove(&chunk);
+        }
+    }
+}
+
+impl OreScan {
+    pub fn hits(&self) -> impl Iterator<Item = &Hit> {
+        self.hits.iter()
+    }
+
+    pub fn progress(&self) -> Option<(usize, usize)> {
+        self.scanning.then_some((self.processed, self.total))
+    }
+
+    pub fn failed(&self) -> bool {
+        self.failed
+    }
+
+    pub fn truncated(&self) -> bool {
+        self.truncated
+    }
+
+    fn missing(&mut self, camera: super::Camera, kinds: &BTreeSet<OreKind>) -> Vec<[i32; 2]> {
+        let budget = scan_budget(kinds);
+        let missing = viewport_chunks(camera, true)
+            .into_iter()
+            .filter(|chunk| !self.cache.contains_key(chunk))
+            .take(budget)
+            .collect::<Vec<_>>();
+        self.stop();
+        self.processed = 0;
+        self.total = missing.len();
+        self.scanning = !missing.is_empty();
+        missing
+    }
+
+    fn receive(&mut self, scanned: Scanned, center: [i32; 2]) -> bool {
+        let cells = match scanned {
+            Ok(cells) => cells,
+            Err(error) => {
+                tracing::warn!(?error, "Ore scan failed");
+                self.failed = true;
+                self.scanning = false;
+                return false;
+            }
+        };
+        self.processed += cells.len();
+        self.store(cells);
+        self.prune(center);
+        self.scanning = self.processed < self.total;
+        true
+    }
+
     fn clear_view(&mut self) {
         self.stop();
         self.hits.clear();
@@ -167,7 +261,7 @@ impl Lab {
         let world = self
             .world
             .filter(|_| self.mode == Mode::Ores && self.error.is_none())?;
-        let kinds = self.ores.active(&self.available_ores(cx));
+        let kinds = self.filter.active(&self.available_ores(cx));
         let ready = supports_ores(world) && self.camera.scale <= ORE_MAX_SCALE && !kinds.is_empty();
         ready.then_some((world, kinds))
     }
@@ -180,28 +274,19 @@ impl Lab {
         };
         self.ores.adopt(world, &kinds);
         self.rebuild_ores(cx);
-        let budget = scan_budget(&kinds);
-        let missing = viewport_chunks(self, true)
-            .into_iter()
-            .filter(|chunk| !self.ores.cache.contains_key(chunk))
-            .take(budget)
-            .collect::<Vec<_>>();
-        self.ores.stop();
-        self.ores.processed = 0;
-        self.ores.total = missing.len();
+        let missing = self.ores.missing(self.camera, &kinds);
         if missing.is_empty() {
             return;
         }
-        self.ores.scanning = true;
         self.start_scan(world, kinds.into_iter().collect(), missing, cx);
     }
 
     /// Reapplies the kind and Y filters without scanning.
     pub(in crate::panel::lab) fn rebuild_ores(&mut self, cx: &axlauncher_ui::App) {
         let available = self.available_ores(cx);
-        let kinds = self.ores.active(&available);
-        let bounds = self.ores.y_bounds(&available);
-        let chunks = viewport_chunks(self, false);
+        let kinds = self.filter.active(&available);
+        let bounds = self.filter.y_bounds(&available);
+        let chunks = viewport_chunks(self.camera, false);
         let center = self.camera.center;
         self.ores.rebuild(&chunks, &kinds, bounds, center);
     }
@@ -224,7 +309,7 @@ impl Lab {
             missing,
             generation,
         };
-        cx.spawn(async move |view, cx| run_scan(scan, view, cx).await)
+        cx.spawn(async move |view, cx| Self::run_scan(scan, view, cx).await)
             .detach();
     }
 
@@ -238,21 +323,11 @@ impl Lab {
             return false;
         }
         cx.notify();
-        let cells = match scanned {
-            Ok(cells) => cells,
-            Err(error) => {
-                tracing::warn!(?error, "Ore scan failed");
-                self.ores.failed = true;
-                self.ores.scanning = false;
-                return false;
-            }
-        };
-        self.ores.processed += cells.len();
-        self.ores.store(cells);
         let center = self.camera.center.map(|v| (v / 16.).floor() as i32);
-        self.ores.prune(center);
+        if !self.ores.receive(scanned, center) {
+            return false;
+        }
         self.rebuild_ores(cx);
-        self.ores.scanning = self.ores.processed < self.ores.total;
         self.ores.scanning
     }
 }

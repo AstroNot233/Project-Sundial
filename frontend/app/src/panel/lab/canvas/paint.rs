@@ -3,11 +3,16 @@
 
 //! Canvas painting in the original order: tiles, grid, structures, layouts, spawn, ruler, area.
 
-use super::{Camera, Lab, journal::completed_key, sharp, stage::icon_scale};
+use super::{
+    Camera, Lab,
+    journal::completed_key,
+    markers::{completion_badge, disc, icon_scale, ring},
+    sharp,
+};
 use axlauncher_core::desktop::seed_map::{Feature, Marker, Region, history::Completed};
 use axlauncher_ui::{
-    App, Bounds, Corners, Hsla, PathBuilder, Pixels, Point, RenderImage, SurfaceLevels, Window,
-    fill, outline, point, px, rgb, rgba, size,
+    App, Bounds, Corners, PathBuilder, Pixels, Point, RenderImage, SurfaceLevels, Window, fill,
+    point, px, rgb, rgba, size,
 };
 use std::sync::Arc;
 
@@ -16,7 +21,7 @@ const CHECKER: f32 = 32.;
 const SLIME_FILL: u32 = 0x83B735;
 const SLIME_STROKE: u32 = 0x0F1214DB;
 const RULER: u32 = 0xF2B84B;
-const COMPLETED_FILL: u32 = 0x1BD96A;
+
 const AREA_FILL: u32 = 0x9333EA33;
 const AREA_STROKE: u32 = 0x6B21A8;
 
@@ -28,7 +33,7 @@ impl Lab {
         if self.chrome.grid || self.chrome.chunk_grid {
             paint_grid(camera, window);
         }
-        if self.mode == super::mode::Mode::Structures {
+        if self.mode == super::Mode::Structures {
             self.paint_structures(window, cx);
         }
         self.paint_ores(window, cx);
@@ -62,7 +67,6 @@ impl Lab {
         let camera = self.camera;
         let mut visible = self
             .tiles
-            .cache
             .iter()
             .filter(|(key, _)| camera.tile_bounds(**key).intersects(&camera.bounds))
             .collect::<Vec<_>>();
@@ -102,7 +106,7 @@ impl Lab {
 
     fn paint_spawn(&self, marker: Marker, window: &mut Window) {
         let center = self.camera.screen(marker.at);
-        let selected = self.pick == super::popup::Pick::Spawn && self.pin == Some(marker.at);
+        let selected = self.pick == super::Pick::Spawn && self.pin == Some(marker.at);
         let side = if selected { 36. } else { 32. } * icon_scale(self.camera.scale);
         if let Some(image) = self.icons.poi(marker, false) {
             paint_icon(center, side, image, window);
@@ -222,33 +226,6 @@ fn paint_icon(center: Point<Pixels>, side: f32, image: Arc<RenderImage>, window:
     let rect = Bounds::centered_at(center, size(px(full), px(full)));
     if let Err(error) = window.paint_image(rect, rect, Corners::default(), image, 0, false) {
         tracing::warn!(%error, "Could not paint POI");
-    }
-}
-
-fn disc(window: &mut Window, center: Point<Pixels>, radius: f32, color: impl Into<Hsla>) {
-    let rect = Bounds::centered_at(center, size(px(radius * 2.), px(radius * 2.)));
-    window.paint_quad(fill(rect, color.into()).corner_radii(px(radius)));
-}
-
-fn ring(window: &mut Window, center: Point<Pixels>, radius: f32) {
-    let rect = Bounds::centered_at(center, size(px(radius * 2.), px(radius * 2.)));
-    window.paint_quad(
-        outline(rect, rgb(0xFFFFFF), axlauncher_ui::BorderStyle::default())
-            .corner_radii(px(radius))
-            .border_widths(px(2.)),
-    );
-}
-
-/// The visited badge: a green disc with a dark rim and a white check.
-pub(super) fn completion_badge(window: &mut Window, center: Point<Pixels>) {
-    disc(window, center, 8., rgba(0x0F1214E6));
-    disc(window, center, 7., rgb(COMPLETED_FILL));
-    let mut path = PathBuilder::stroke(px(1.75));
-    path.move_to(center + point(px(-3.), px(0.)));
-    path.line_to(center + point(px(-0.5), px(2.5)));
-    path.line_to(center + point(px(3.5), px(-2.5)));
-    if let Ok(check) = path.build() {
-        window.paint_path(check, rgb(0xFFFFFF));
     }
 }
 

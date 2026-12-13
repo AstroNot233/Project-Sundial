@@ -38,10 +38,11 @@ fn inspector_draws_both_modes_projects_into_map_and_closes() -> gpui::Result<()>
         at: [-16, 25],
         ship: None,
     };
-    let panel = window.update(|_, cx| {
-        let panel = cx.new(|cx| Inspector::pending(lab.downgrade(), marker, None, cx));
+    let panel = window.update(|window, cx| {
+        let inputs = lab.update(cx, |map, cx| map.inspector_inputs(marker, cx));
+        let panel = cx.new(|cx| Inspector::pending(inputs, marker, None, cx));
         lab.update(cx, |map, cx| {
-            map.details = Some(panel.clone());
+            map.bind_inspector(panel.clone(), window, cx);
             cx.notify();
         });
         panel.update(cx, |panel, cx| panel.loaded(Ok(fixture()), cx));
@@ -53,7 +54,7 @@ fn inspector_draws_both_modes_projects_into_map_and_closes() -> gpui::Result<()>
         let first = panel.read(cx).image.clone().unwrap();
         panel.update(cx, |panel, cx| {
             panel.orbit.plan = true;
-            panel.toggle_overlay(window, cx);
+            panel.toggle_overlay(cx);
             panel.redraw(cx);
         });
         first
@@ -67,6 +68,9 @@ fn inspector_draws_both_modes_projects_into_map_and_closes() -> gpui::Result<()>
             first.as_bytes(0)
         );
         panel.update(cx, |panel, cx| panel.close(cx));
+    });
+    window.run_until_parked();
+    window.update(|_, cx| {
         assert!(lab.read(cx).details.is_none());
     });
     app.quit();

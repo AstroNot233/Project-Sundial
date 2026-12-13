@@ -4,8 +4,9 @@
 //! What a click selects, the crosshair at a plain point and the selection popup.
 
 use super::{Lab, biomes::biome, features, journal::MARKER_COLORS};
+use super::{Pick, markers::icon_scale};
 use crate::i18n::tr;
-use axlauncher_core::desktop::seed_map::Marker;
+use axlauncher_core::desktop::seed_map::{Feature, Marker};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, AnyElement, Context, DesignIcon, IconName, Label, Pixels, Point, SurfaceLevels,
@@ -20,17 +21,27 @@ const POPUP_HEIGHT: f32 = 212.;
 const PIN_HIT: f32 = 14.;
 const CROSSHAIR: f32 = 24.;
 
-/// The kind of thing the pin points at.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Pick {
-    Point,
-    Feature(Marker),
-    Spawn,
-    Custom(usize),
-    Ore(super::ores::Hit),
-}
-
 impl Lab {
+    /// Structures within 13 px (scaled with the icons) of the pointer, spawn within 14 px.
+    pub(super) fn marker_at(&self, point: Point<Pixels>) -> Option<Marker> {
+        let scale = icon_scale(self.camera.scale);
+        let distance = |m: &Marker| {
+            let delta = self.camera.screen(m.at) - point;
+            f32::from(delta.x).hypot(f32::from(delta.y))
+        };
+        let reach = |m: &Marker| match m.kind {
+            Feature::SlimeChunk => 13.,
+            Feature::Spawn => 14. * scale,
+            _ => 13. * scale,
+        };
+        let structures = self.mode == super::Mode::Structures;
+        self.markers()
+            .into_iter()
+            .filter(|m| (structures || m.kind == Feature::Spawn) && !self.projected(*m))
+            .filter(|m| distance(m) <= reach(m))
+            .min_by(|a, b| distance(a).total_cmp(&distance(b)))
+    }
+
     fn custom_at(&self, at: Point<Pixels>, cx: &axlauncher_ui::App) -> Option<(usize, [i32; 2])> {
         self.custom_markers(cx)
             .into_iter()
@@ -42,7 +53,12 @@ impl Lab {
     }
 
     /// Mirrors the original click priority: custom marker, structure, spawn, then the point.
-    pub(super) fn select_at(&mut self, at: Point<Pixels>, cx: &mut Context<'_, Self>) {
+    pub(super) fn select_at(
+        &mut self,
+        at: Point<Pixels>,
+        window: &mut axlauncher_ui::Window,
+        cx: &mut Context<'_, Self>,
+    ) {
         self.details = None;
         self.drafting = false;
         let world = self.camera.world(at).map(|v| v.floor() as i32);
@@ -58,13 +74,13 @@ impl Lab {
             self.select_ore(hit);
             return;
         }
-        let structures = self.mode == super::mode::Mode::Structures;
+        let structures = self.mode == super::Mode::Structures;
         if let Some((marker, index)) = self.layout_hit(world).filter(|_| structures) {
-            self.select_piece(marker, index, cx);
+            self.select_piece(marker, index, window, cx);
             return;
         }
         if let Some(marker) = self.marker_at(at) {
-            self.select_marker(marker, cx);
+            self.select_marker(marker, window, cx);
             return;
         }
         self.pin = Some(world);

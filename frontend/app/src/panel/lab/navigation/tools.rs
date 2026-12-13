@@ -10,10 +10,7 @@ use axlauncher_core::desktop::seed_map::{
     history::SeedSource,
     world_import::{ImportedWorld, read_world},
 };
-use axlauncher_ui::{
-    AppContext, ClipboardItem, Context, KeyDownEvent, NotificationType, Window, WindowExt,
-    quiet_toast,
-};
+use axlauncher_ui::{AppContext, Context, KeyDownEvent, Window};
 
 /// Nether coordinates map to Overworld coordinates at a ratio of one to eight.
 const NETHER_RATIO: f64 = 8.;
@@ -96,20 +93,6 @@ impl Lab {
         self.generate(cx);
     }
 
-    /// Copies `/tp` to the block; without a known height the player keeps their own Y.
-    pub(super) fn copy_teleport(
-        &self,
-        [x, z]: [i32; 2],
-        y: Option<i32>,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) {
-        let y = y.map_or_else(|| "~".to_owned(), |y| y.to_string());
-        cx.write_to_clipboard(ClipboardItem::new_string(format!("/tp @s {x} {y} {z}")));
-        let message = crate::i18n::tr(cx, "seed-map.teleport-copied");
-        window.push_notification(quiet_toast(NotificationType::Success, message, cx), cx);
-    }
-
     /// Keeps the spawn of the current seed; a new seed or version starts a lookup.
     pub(super) fn load_spawn(&mut self, previous: Option<World>, cx: &mut Context<'_, Self>) {
         let (Some(world), Some(root)) = (self.world, self.root.clone()) else {
@@ -151,7 +134,7 @@ impl Lab {
         };
         self.details = None;
         self.pin = Some(spawn);
-        self.pick = super::popup::Pick::Spawn;
+        self.pick = super::Pick::Spawn;
         self.center_on(spawn, window, cx);
     }
 
@@ -167,7 +150,7 @@ impl Lab {
             return;
         };
         self.center_on(marker.at, window, cx);
-        self.select_marker(marker, cx);
+        self.select_marker(marker, window, cx);
     }
 
     /// Moves the view to the linked position when switching between Overworld and Nether.
@@ -254,11 +237,11 @@ impl Lab {
             return;
         }
         self.pin = Some(self.camera.center.map(|v| v.round() as i32));
-        self.pick = super::popup::Pick::Point;
+        self.pick = super::Pick::Point;
         self.details = None;
     }
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/frontend/app/src/panel/lab/tools.rs"]
+#[path = "../../../../../../tests/frontend/app/src/panel/lab/navigation/tools.rs"]
 mod tests;

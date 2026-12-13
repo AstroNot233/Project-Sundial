@@ -12,7 +12,7 @@ use axlauncher_ui::{
 };
 
 /// The layout tab explains heights the engine cannot place in the world.
-fn height_note(layout: &Layout, cx: &Context<'_, Inspector>) -> Option<AnyElement> {
+fn height_note(layout: &Layout, cx: &axlauncher_ui::App) -> Option<AnyElement> {
     let insight = &layout.insight;
     let key = if insight.has_limit("relative_height") {
         "seed-map.details.relative-height"
@@ -140,7 +140,7 @@ impl Inspector {
                 .on_change(cx.listener(|this, index, _, cx| this.show_frames(*index == 0, cx)))
                 .into_any_element()
         });
-        let chests = layout.insight.containers.len();
+        let chests = layout.insight.containers().len();
         let xray = (chests > 0).then(|| self.xray_toggle(chests, cx));
         h_flex()
             .gap_2()
@@ -250,7 +250,7 @@ impl Inspector {
                     "seed-map.show-plan"
                 },
             ))
-            .on_click(cx.listener(|this, _, window, cx| this.toggle_overlay(window, cx)));
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_overlay(cx)));
         h_flex()
             .gap_1()
             .flex_wrap()
@@ -286,7 +286,7 @@ impl Inspector {
             let variant = self
                 .layout
                 .as_ref()
-                .and_then(|layout| layout.insight.variant);
+                .and_then(|layout| layout.insight.variant());
             super::labels::piece(self.marker.kind, &part.name, variant.as_ref(), cx)
         };
         let hover = cx.theme().muted;

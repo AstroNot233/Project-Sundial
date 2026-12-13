@@ -3,7 +3,7 @@
 
 //! Ore toggles, the checklist with its Y range, map candidates and the popup details.
 
-use super::{Hit, OreLayer, definition, label_key, y_range};
+use super::ores::{Hit, definition, label_key, y_range};
 use crate::i18n::tr;
 use crate::panel::lab::Lab;
 use axlauncher_core::desktop::seed_map::{history::SeedHistory, ores::OreKind};
@@ -44,15 +44,13 @@ fn toggle_key(history: &mut SeedHistory, seed: &str, key: [i32; 4]) {
     }
 }
 
-impl OreLayer {
-    fn toggle(&mut self, kind: OreKind) {
-        if !self.selected.remove(&kind) {
-            self.selected.insert(kind);
-        }
-    }
-}
-
 impl Lab {
+    /// Selects the first available ore when none of the current dimension's ores is selected.
+    pub(super) fn ensure_ore_selection(&mut self, cx: &axlauncher_ui::App) {
+        let available = self.available_ores(cx);
+        self.filter.ensure_selection(&available);
+    }
+
     pub(in crate::panel::lab) fn mined(&self, cx: &App) -> Vec<[i32; 4]> {
         self.current_entry(cx)
             .map(|entry| entry.mined.clone())
@@ -65,21 +63,14 @@ impl Lab {
     }
 
     pub(in crate::panel::lab) fn toggle_ore(&mut self, kind: OreKind, cx: &mut Context<'_, Self>) {
-        self.ores.toggle(kind);
+        self.filter.toggle(kind);
         self.refresh(cx);
     }
 
     /// Select all, clear, or restore the default diamond selection.
     pub(in crate::panel::lab) fn bulk_ores(&mut self, action: u8, cx: &mut Context<'_, Self>) {
         let available = self.available_ores(cx);
-        match action {
-            0 => self.ores.selected.extend(available),
-            1 => self.ores.selected.retain(|kind| !available.contains(kind)),
-            _ => {
-                self.ores.selected = OreLayer::with_default().selected;
-                self.ensure_ore_selection(cx);
-            }
-        }
+        self.filter.bulk(action, available);
         self.refresh(cx);
     }
 
@@ -88,7 +79,7 @@ impl Lab {
         kind: OreKind,
         cx: &Context<'_, Self>,
     ) -> AnyElement {
-        let selected = self.ores.selected.contains(&kind);
+        let selected = self.filter.includes(kind);
         let surfaces = SurfaceLevels::current(cx);
         let named = self.chrome.names;
         let label = tr(cx, label_key(kind));
@@ -130,7 +121,7 @@ impl Lab {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
-        let state = if self.ores.selected.contains(&kind) {
+        let state = if self.filter.includes(kind) {
             CheckboxState::Checked
         } else {
             CheckboxState::Unchecked
@@ -173,16 +164,15 @@ impl Lab {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        let bounds = y_range(&self.ores.active(&self.available_ores(cx)));
+        let bounds = y_range(&self.filter.active(&self.available_ores(cx)));
         if self
-            .ores
-            .sliders
+            .ore_sliders
             .as_ref()
             .is_some_and(|sliders| sliders.bounds == bounds)
         {
             return;
         }
-        let [low, high] = self.ores.y_bounds(&self.available_ores(cx));
+        let [low, high] = self.filter.y_bounds(&self.available_ores(cx));
         let (min, max) = (
             range_slider(bounds, low, cx),
             range_slider(bounds, high, cx),
@@ -195,7 +185,7 @@ impl Lab {
             this.range_moved(false, event, window, cx)
         })
         .detach();
-        self.ores.sliders = Some(RangeSliders { bounds, min, max });
+        self.ore_sliders = Some(RangeSliders { bounds, min, max });
     }
 
     fn range_moved(
@@ -207,12 +197,8 @@ impl Lab {
     ) {
         let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
         let value = value.start().round() as i32;
-        let [low, high] = self.ores.y_bounds(&self.available_ores(cx));
-        if lower {
-            self.ores.y_min = Some(value.min(high));
-        } else {
-            self.ores.y_max = Some(value.max(low));
-        }
+        let [low, high] = self.filter.y_bounds(&self.available_ores(cx));
+        self.filter.set_bound(lower, value, [low, high]);
         self.pin_slider_values(window, cx);
         self.rebuild_ores(cx);
         cx.notify();
@@ -220,8 +206,8 @@ impl Lab {
 
     /// Pushes a clamped range back so one thumb cannot pass the other.
     fn pin_slider_values(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        let [low, high] = self.ores.y_bounds(&self.available_ores(cx));
-        let Some(sliders) = &self.ores.sliders else {
+        let [low, high] = self.filter.y_bounds(&self.available_ores(cx));
+        let Some(sliders) = &self.ore_sliders else {
             return;
         };
         let moved = [(&sliders.min, low), (&sliders.max, high)]
@@ -239,15 +225,15 @@ impl Lab {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        self.ores.reset_range();
+        self.filter.reset_range();
         self.pin_slider_values(window, cx);
         self.rebuild_ores(cx);
         cx.notify();
     }
 
     pub(in crate::panel::lab) fn ore_range(&self, cx: &Context<'_, Self>) -> Option<AnyElement> {
-        let sliders = self.ores.sliders.as_ref()?;
-        let [low, high] = self.ores.y_bounds(&self.available_ores(cx));
+        let sliders = self.ore_sliders.as_ref()?;
+        let [low, high] = self.filter.y_bounds(&self.available_ores(cx));
         let heading = h_flex()
             .gap_2()
             .child(

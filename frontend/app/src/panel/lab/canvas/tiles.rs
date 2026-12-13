@@ -3,12 +3,12 @@
 
 //! Center-first tile streaming. Camera changes replace pending work, not the picture.
 
-use super::{Lab, camera::Camera, highlight::Tint};
+use super::{camera::Camera, highlight::Tint};
 use axlauncher_core::desktop::{
     data::DataRoot,
     seed_map::{InvalidSlice, LANES, Marker, Region, Renderer, Tile, World},
 };
-use axlauncher_ui::{App, AppContext, Context, RenderImage};
+use axlauncher_ui::{App, RenderImage};
 use image::{Frame, Rgba, RgbaImage};
 use std::{
     collections::{HashMap, VecDeque},
@@ -73,7 +73,7 @@ pub(super) fn pad_edges(pixels: &RgbaImage) -> RgbaImage {
 
 #[derive(Default)]
 pub(super) struct Tiles {
-    pub cache: HashMap<Region, Raster>,
+    cache: HashMap<Region, Raster>,
     queue: VecDeque<Region>,
     active: [Option<(World, Region)>; LANES],
     epoch: u64,
@@ -83,6 +83,31 @@ pub(super) struct Tiles {
 }
 
 impl Tiles {
+    pub fn iter(&self) -> impl Iterator<Item = (&Region, &Raster)> {
+        self.cache.iter()
+    }
+    pub fn get(&self, key: &Region) -> Option<&Raster> {
+        self.cache.get(key)
+    }
+
+    pub fn next(&mut self, lane: usize, root: DataRoot, world: World) -> Option<Work> {
+        if self.active[lane].is_some() {
+            return None;
+        }
+        let key = self.queue.pop_front()?;
+        self.active[lane] = Some((world, key));
+        Some(Work {
+            root,
+            world,
+            key,
+            markers_only: self.cache.contains_key(&key),
+        })
+    }
+
+    pub fn finish(&mut self, lane: usize) -> Option<(World, Region)> {
+        self.active[lane].take()
+    }
+
     pub fn clear(&mut self, cx: &mut App) {
         self.queue.clear();
         self.visible.clear();
@@ -131,7 +156,7 @@ impl Tiles {
         self.visible.clear();
     }
 
-    fn plan(&mut self, world: World, camera: Camera) {
+    pub fn plan(&mut self, world: World, camera: Camera) {
         let visible = camera.visible(0);
         if visible == self.visible {
             return;
@@ -180,7 +205,7 @@ impl Tiles {
         }
     }
 
-    fn insert(&mut self, key: Region, mut tile: Raster, cx: &mut App) {
+    pub fn insert(&mut self, key: Region, mut tile: Raster, cx: &mut App) {
         if key.preview
             && self.cache.contains_key(&Region {
                 preview: false,
@@ -206,15 +231,19 @@ impl Tiles {
         while self.bytes > CACHE_LIMIT && self.evict(cx) {}
     }
 
-    fn update_markers(&mut self, key: Region, markers: Vec<Marker>, cx: &mut App) {
+    pub fn update_markers(&mut self, key: Region, markers: Vec<Marker>, cx: &mut App) -> bool {
         if let Some(tile) = self.cache.get_mut(&key) {
             self.bytes -= tile.bytes();
             tile.markers = markers;
             tile.stale = false;
             tile.used = self.epoch;
             self.bytes += tile.bytes();
+        } else {
+            self.queue.push_front(key);
+            return false;
         }
         while self.bytes > CACHE_LIMIT && self.evict(cx) {}
+        true
     }
 
     fn evict(&mut self, cx: &mut App) -> bool {
@@ -255,12 +284,12 @@ impl Tiles {
     }
 }
 
-enum Update {
+pub(super) enum Update {
     Image(Raster),
     Markers(Vec<Marker>),
 }
 
-struct Work {
+pub(super) struct Work {
     markers_only: bool,
     root: DataRoot,
     world: World,
@@ -268,7 +297,7 @@ struct Work {
 }
 
 impl Work {
-    async fn run(
+    pub(super) async fn run(
         self,
         lane: usize,
         renderer: Option<Renderer>,
@@ -286,110 +315,6 @@ impl Work {
     }
 }
 
-impl Lab {
-    pub(super) fn refresh(&mut self, cx: &mut Context<'_, Self>) {
-        cx.notify();
-        let Some(world) = self.world else {
-            return;
-        };
-        if self.root.is_none() || self.error.is_some() {
-            return;
-        }
-        self.tiles.plan(world, self.camera);
-        for lane in 0..LANES {
-            self.start_lane(lane, cx);
-        }
-        self.request_sharp(cx);
-        self.request_layouts(cx);
-        self.refresh_ores(cx);
-    }
-
-    fn next(&mut self, lane: usize) -> Option<Work> {
-        let root = self.root.clone()?;
-        let world = self.world?;
-        let key = self.tiles.queue.pop_front()?;
-        self.tiles.active[lane] = Some((world, key));
-        Some(Work {
-            root,
-            world,
-            key,
-            markers_only: self.tiles.cache.contains_key(&key),
-        })
-    }
-
-    fn start_lane(&mut self, lane: usize, cx: &mut Context<'_, Self>) {
-        if self.tiles.active[lane].is_some() {
-            return;
-        }
-        let Some(work) = self.next(lane) else {
-            return;
-        };
-        cx.spawn(async move |view, cx| stream(view, cx, lane, work).await)
-            .detach();
-    }
-
-    fn complete(
-        &mut self,
-        lane: usize,
-        result: Result<Update, InvalidSlice>,
-        cx: &mut Context<'_, Self>,
-    ) -> Option<Work> {
-        let (world, key) = self.tiles.active[lane].take()?;
-        if self.world == Some(world) && self.root.is_some() {
-            self.accept(key, result, cx);
-        }
-        self.next(lane)
-    }
-
-    fn accept(
-        &mut self,
-        key: Region,
-        result: Result<Update, InvalidSlice>,
-        cx: &mut Context<'_, Self>,
-    ) {
-        match result {
-            Ok(Update::Image(tile)) => {
-                self.tiles.insert(key, tile, cx);
-                self.request_sharp(cx);
-                self.request_layouts(cx);
-            }
-            Ok(Update::Markers(_)) if !self.tiles.cache.contains_key(&key) => {
-                self.tiles.queue.push_front(key)
-            }
-            Ok(Update::Markers(markers)) => {
-                self.tiles.update_markers(key, markers, cx);
-                self.request_layouts(cx);
-            }
-            Err(error) => {
-                self.tiles.stop();
-                self.error = Some(error);
-            }
-        }
-        cx.notify();
-    }
-}
-
-async fn stream(
-    view: axlauncher_ui::WeakEntity<Lab>,
-    cx: &mut axlauncher_ui::AsyncApp,
-    lane: usize,
-    mut work: Work,
-) {
-    let mut renderer = None;
-    loop {
-        let result = cx.background_spawn(work.run(lane, renderer.take())).await;
-        let raster = result.map(|(worker, tile)| {
-            renderer = Some(worker);
-            tile
-        });
-        let next = view.update(cx, |lab, cx| lab.complete(lane, raster, cx));
-        let Ok(Some(job)) = next else {
-            break;
-        };
-        work = job;
-    }
-}
-
 #[cfg(test)]
-#[path = "../../../../../tests/frontend/app/src/panel/lab/tiles.rs"]
+#[path = "../../../../../../tests/frontend/app/src/panel/lab/canvas/tiles.rs"]
 mod tests;

@@ -3,8 +3,8 @@
 
 //! The pixel stage: covered pixels, depth testing, texturing, shading and fog.
 
-use super::raster::{BACKGROUND, FOG_DEPTH, Triangle, Vertex};
-use super::textures::{SIDE, Texture, Textures};
+use super::super::textures::{SIDE, Texture, Textures};
+use super::{BACKGROUND, FOG_DEPTH, Triangle, Vertex};
 
 /// A triangle being drawn with its planes and texture.
 struct Paint<'a> {

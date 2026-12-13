@@ -115,18 +115,16 @@ fn combine(results: &[(u32, Loot)]) -> Shown {
 }
 
 impl Inspector {
-    fn containers(&self) -> Vec<Container> {
+    fn containers(&self) -> impl Iterator<Item = &Container> {
         self.layout
-            .as_ref()
-            .map(|layout| layout.insight.containers.clone())
-            .unwrap_or_default()
+            .iter()
+            .flat_map(|layout| layout.insight.containers())
     }
 
     /// One label per container: table name, its number and position.
     pub(super) fn container_label(&self, container: &Container, cx: &App) -> String {
         let number = self
             .containers()
-            .iter()
             .position(|known| known.id == container.id)
             .map_or(0, |index| index + 1);
         let table = container.table.as_deref().unwrap_or("chests/ancient_city");
@@ -139,14 +137,12 @@ impl Inspector {
 
     /// Builds the container picker once the details have arrived.
     pub(super) fn sync_loot_select(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        let containers = self.containers();
-        if self.loot.select.is_some() || containers.is_empty() {
+        if self.loot.select.is_some() || self.containers().next().is_none() {
             return;
         }
         let mut labels = vec![tr(cx, "seed-map.details.all-containers").to_owned()];
         labels.extend(
-            containers
-                .iter()
+            self.containers()
                 .map(|container| self.container_label(container, cx)),
         );
         let select = cx.new(|cx| SelectState::new(labels, Some(IndexPath::default()), window, cx));
@@ -160,7 +156,7 @@ impl Inspector {
     /// `None` selects every container.
     fn chosen_container(&self, cx: &App) -> Option<Container> {
         let row = self.loot.select.as_ref()?.read(cx).selected_index(cx)?.row;
-        self.containers().get(row.checked_sub(1)?).cloned()
+        self.containers().nth(row.checked_sub(1)?).cloned()
     }
 
     pub(super) fn open_container(
@@ -173,7 +169,6 @@ impl Inspector {
         self.sync_loot_select(window, cx);
         let row = self
             .containers()
-            .iter()
             .position(|c| c.id == id)
             .map_or(0, |index| index + 1);
         if let Some(select) = self.loot.select.clone() {
@@ -184,7 +179,7 @@ impl Inspector {
 
     /// Fetches the chosen loot off the UI thread; a newer choice discards older replies.
     pub(super) fn load_loot(&mut self, cx: &mut Context<'_, Self>) {
-        if self.tab != Tab::Loot || self.containers().is_empty() || self.source.is_none() {
+        if self.tab != Tab::Loot || self.containers().next().is_none() || self.source.is_none() {
             return;
         }
         self.loot.generation += 1;
@@ -194,7 +189,10 @@ impl Inspector {
         self.loot.shown = None;
         let chosen = self.chosen_container(cx);
         let all = chosen.is_none();
-        let wanted = chosen.map_or_else(|| self.containers(), |container| vec![container]);
+        let wanted = chosen.map_or_else(
+            || self.containers().cloned().collect(),
+            |container| vec![container],
+        );
         let cached = wanted
             .iter()
             .map(|container| (container.id, self.loot.cache.get(&container.id).cloned()))
@@ -287,9 +285,6 @@ impl Inspector {
     }
 
     pub(super) fn items(&self, cx: &App) -> Arc<Items> {
-        self.owner
-            .upgrade()
-            .map(|lab| lab.read(cx).items.clone())
-            .unwrap_or_default()
+        self.inputs.items.read(cx).clone()
     }
 }

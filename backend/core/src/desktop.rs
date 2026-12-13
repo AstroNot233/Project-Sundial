@@ -43,6 +43,7 @@ pub mod instance_discovery;
 mod instance_identity;
 #[path = "desktop/instance_model/model.rs"]
 pub mod instance_model;
+#[path = "desktop/instance_model/pack.rs"]
 mod instance_pack;
 #[path = "desktop/instance_settings/tree_commands.rs"]
 mod instance_pipeline;

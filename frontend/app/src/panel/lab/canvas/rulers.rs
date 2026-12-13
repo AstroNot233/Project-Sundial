@@ -120,5 +120,5 @@ impl Lab {
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/frontend/app/src/panel/lab/rulers.rs"]
+#[path = "../../../../../../tests/frontend/app/src/panel/lab/canvas/rulers.rs"]
 mod tests;

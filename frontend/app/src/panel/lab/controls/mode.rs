@@ -3,7 +3,7 @@
 
 //! The map display mode and the strip's mode switch.
 
-use super::Lab;
+use super::{Lab, Mode};
 use crate::i18n::tr;
 use axlauncher_core::desktop::seed_map::Dimension;
 use axlauncher_ui::prelude::*;
@@ -11,15 +11,6 @@ use axlauncher_ui::{
     ActiveTheme, AnyElement, Context, DesignIcon, SurfaceLevels, Window, div, h_flex, px,
     quiet_tooltip,
 };
-
-/// What the map draws over the biome tiles.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum Mode {
-    #[default]
-    Structures,
-    Ores,
-    Underground,
-}
 
 const MODES: [(Mode, DesignIcon, &str); 3] = [
     (
@@ -55,22 +46,11 @@ impl Lab {
         }
         self.mode = mode;
         self.close_analysis();
-        self.pick = super::popup::Pick::Point;
+        self.pick = super::Pick::Point;
         self.pin = None;
         self.details = None;
         self.ensure_ore_selection(cx);
         self.refresh(cx);
-    }
-
-    /// Selects the first available ore when none of the current dimension's ores is selected.
-    pub(super) fn ensure_ore_selection(&mut self, cx: &axlauncher_ui::App) {
-        let available = self.available_ores(cx);
-        if !self.ores.active(&available).is_empty() {
-            return;
-        }
-        if let Some(&first) = available.first() {
-            self.ores.selected.insert(first);
-        }
     }
 
     /// Leaves a mode that the selected release or dimension no longer supports.

@@ -7,7 +7,7 @@ use super::{
     Lab,
     biomes::{BIOMES, Biome, Category, in_dimension},
     highlight::Tint,
-    view::dimension_label,
+    pickers::dimension_label,
 };
 use crate::i18n::tr;
 use axlauncher_ui::prelude::*;

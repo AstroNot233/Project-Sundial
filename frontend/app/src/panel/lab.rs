@@ -4,45 +4,79 @@
 //! The lab keeps its seed map alive across sidebar navigation.
 
 mod analysis;
+#[path = "lab/navigation/area.rs"]
 mod area;
+#[path = "lab/controls/biome_panel.rs"]
 mod biome_panel;
 mod biomes;
+#[path = "lab/canvas/camera.rs"]
 mod camera;
 mod details;
 mod features;
+#[path = "lab/navigation/gestures.rs"]
 mod gestures;
+#[path = "lab/canvas/highlight.rs"]
 mod highlight;
 mod icons;
 mod items;
+#[path = "lab/navigation/journal.rs"]
 mod journal;
+#[path = "lab/controls/journal_view.rs"]
 mod journal_view;
+#[path = "lab/canvas/layouts.rs"]
 mod layouts;
+#[path = "lab/canvas/markers.rs"]
+mod markers;
+#[path = "lab/controls/mode.rs"]
 mod mode;
+#[path = "lab/ores/art.rs"]
+mod ore_art;
+#[path = "lab/ores/marks.rs"]
+mod ore_marks;
+#[path = "lab/ores/view.rs"]
+mod ore_picker;
+#[path = "lab/ores/scan.rs"]
+mod ore_scan;
 mod ores;
 mod overlays;
+#[path = "lab/canvas/paint.rs"]
 mod paint;
+#[path = "lab/controls/pickers.rs"]
 mod pickers;
+#[path = "lab/controls/popup.rs"]
 mod popup;
+#[path = "lab/navigation/profiles.rs"]
 mod profiles;
+#[path = "lab/canvas/rulers.rs"]
 mod rulers;
+#[path = "lab/canvas/sharp.rs"]
 mod sharp;
+#[path = "lab/controls/split.rs"]
 mod split;
+#[path = "lab/canvas/stage.rs"]
 mod stage;
+#[path = "lab/canvas/stream.rs"]
+mod stream;
+#[path = "lab/controls/strip.rs"]
 mod strip;
+#[path = "lab/canvas/tiles.rs"]
 mod tiles;
+#[path = "lab/controls/toolbar.rs"]
 mod toolbar;
+#[path = "lab/navigation/tools.rs"]
 mod tools;
 mod underground;
+#[path = "lab/controls/view.rs"]
 mod view;
 
 use axlauncher_core::desktop::data::DataRoot;
 use axlauncher_core::desktop::seed_map::history::{SeedHistory, SeedSource};
 use axlauncher_core::desktop::seed_map::{
-    Dimension, Feature, InvalidSlice, Layers, WORLD_LIMIT, World,
+    Dimension, Feature, InvalidSlice, LANES, Layers, Marker, World,
 };
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    App, Context, Entity, FocusHandle, InputEvent, InputState, Pixels, Point, SelectState, Window,
+    App, Context, Entity, FocusHandle, InputState, Pixels, Point, SelectState, Window,
 };
 use camera::Camera;
 use tiles::Tiles;
@@ -89,14 +123,14 @@ pub(super) struct Lab {
     tiles: Tiles,
     sharp: sharp::Sharp,
     layouts: layouts::MapLayouts,
-    area: area::Area,
+    area: analysis::Area,
     split: split::Split,
     split_focus: FocusHandle,
     error: Option<InvalidSlice>,
     pointer: Option<Point<Pixels>>,
     drag: Option<gestures::Drag>,
     pin: Option<[i32; 2]>,
-    pick: popup::Pick,
+    pick: Pick,
     part_focus: Option<usize>,
     ruler: Vec<[i32; 2]>,
     zoom_target: Option<(Point<Pixels>, f64)>,
@@ -113,39 +147,73 @@ pub(super) struct Lab {
     spawn: Option<[i32; 2]>,
     linked: Option<tools::Linked>,
     profiles: profiles::Profiles,
-    mode: mode::Mode,
+    mode: Mode,
     underground: Option<underground::FlyView>,
     /// Keeps the seed map workers running while the lab is open; each request alone would
     /// otherwise start and stop a worker process.
     leases: Vec<axlauncher_core::desktop::seed_map::Renderer>,
-    ores: ores::OreLayer,
-    ore_art: ores::OreArt,
-    items: std::sync::Arc<items::Items>,
+    ores: ore_scan::OreScan,
+    filter: ores::OreFilter,
+    ore_sliders: Option<ore_picker::RangeSliders>,
+    ore_art: ore_art::OreArt,
+    items: Entity<std::sync::Arc<items::Items>>,
     items_loading: bool,
     focus: FocusHandle,
 }
 
-impl Lab {
-    fn search_field(window: &mut Window, cx: &mut Context<'_, Self>) -> Entity<InputState> {
-        let search = cx.new(|cx| InputState::new(window, cx));
-        cx.subscribe(&search, Self::search_event).detach();
-        search
-    }
+/// What the map draws over the biome tiles.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Mode {
+    #[default]
+    Structures,
+    Ores,
+    Underground,
+}
 
-    fn field(
-        value: &'static str,
+/// The kind of thing the pin points at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pick {
+    Point,
+    Feature(Marker),
+    Spawn,
+    Custom(usize),
+    Ore(ores::Hit),
+}
+
+impl Lab {
+    fn select_dimension(
+        &mut self,
+        dimension: Dimension,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
-    ) -> Entity<InputState> {
-        let input = cx.new(|cx| InputState::new(window, cx).default_value(value));
-        cx.subscribe(&input, Self::input_event).detach();
-        input
+    ) {
+        if dimension == self.dimension {
+            return;
+        }
+        self.link_dimension(self.dimension, dimension);
+        self.sync_center(window, cx);
+        self.dimension = dimension;
+        self.generate(cx);
+    }
+
+    fn refresh(&mut self, cx: &mut Context<'_, Self>) {
+        cx.notify();
+        let Some(world) = self.world else {
+            return;
+        };
+        if self.root.is_none() || self.error.is_some() {
+            return;
+        }
+        self.tiles.plan(world, self.camera);
+        for lane in 0..LANES {
+            self.start_lane(lane, cx);
+        }
+        self.request_sharp(cx);
+        self.request_layouts(cx);
+        self.refresh_ores(cx);
     }
 
     pub(super) fn new(window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
-        let version = Self::version_picker(window, cx);
-        let depth = Self::depth_picker(window, cx);
-        let edition = Self::edition_picker(window, cx);
         let marker_name = cx.new(|cx| {
             InputState::new(window, cx).placeholder(crate::i18n::tr(cx, "seed-map.marker-name"))
         });
@@ -170,9 +238,9 @@ impl Lab {
             contours: false,
             seed: Self::field("10292992", window, cx),
             coordinates: [Self::field("0", window, cx), Self::field("0", window, cx)],
-            version,
-            edition,
-            depth,
+            version: Self::version_picker(window, cx),
+            edition: Self::edition_picker(window, cx),
+            depth: Self::depth_picker(window, cx),
             elevation: ELEVATIONS[0],
             dimension: Dimension::Overworld,
             camera: Camera::default(),
@@ -180,50 +248,30 @@ impl Lab {
             tiles: Tiles::default(),
             sharp: sharp::Sharp::default(),
             layouts: layouts::MapLayouts::default(),
-            area: area::Area::default(),
+            area: analysis::Area::default(),
             split: split::Split::default(),
             split_focus: cx.focus_handle(),
             error: None,
             pointer: None,
             drag: None,
             pin: None,
-            pick: popup::Pick::Point,
+            pick: Pick::Point,
             part_focus: None,
             ruler: Vec::new(),
             zoom_target: None,
             spawn: None,
             linked: None,
             profiles: profiles::Profiles::default(),
-            mode: mode::Mode::default(),
+            mode: Mode::default(),
             underground: None,
             leases: Vec::new(),
-            ores: ores::OreLayer::with_default(),
-            ore_art: ores::OreArt::default(),
-            items: std::sync::Arc::default(),
+            ores: ore_scan::OreScan::default(),
+            filter: ores::OreFilter::with_default(),
+            ore_sliders: None,
+            ore_art: ore_art::OreArt::default(),
+            items: cx.new(|_| std::sync::Arc::default()),
             items_loading: false,
             focus: cx.focus_handle(),
-        }
-    }
-
-    fn input_event(
-        &mut self,
-        _: Entity<InputState>,
-        event: &InputEvent,
-        cx: &mut Context<'_, Self>,
-    ) {
-        if matches!(event, InputEvent::PressEnter { .. }) {
-            self.generate(cx);
-        }
-    }
-
-    fn search_event(
-        &mut self,
-        _: Entity<InputState>,
-        event: &InputEvent,
-        cx: &mut Context<'_, Self>,
-    ) {
-        if matches!(event, InputEvent::Change) {
-            cx.notify();
         }
     }
 
@@ -260,54 +308,6 @@ impl Lab {
             Ok(leases) => self.leases = leases,
             Err(error) => tracing::warn!(?error, "Could not hold the seed map workers"),
         }
-    }
-
-    fn request(&self, cx: &App) -> Result<(World, [i32; 2]), InvalidSlice> {
-        let [x, z] = self.coordinates.each_ref().map(|field| {
-            field
-                .read(cx)
-                .value()
-                .trim()
-                .parse::<i32>()
-                .map_err(|_| InvalidSlice::Coordinates)
-        });
-        let center = [x?, z?];
-        if center
-            .iter()
-            .any(|v| !(-WORLD_LIMIT..=WORLD_LIMIT).contains(v))
-        {
-            return Err(InvalidSlice::Coordinates);
-        }
-        let version = self
-            .version
-            .read(cx)
-            .selected_value()
-            .ok_or(InvalidSlice::Version)?;
-        let elevation = if self.dimension == Dimension::Overworld {
-            self.elevation
-        } else {
-            ELEVATIONS[0]
-        };
-        let mut world = World::new(
-            &self.seed.read(cx).value(),
-            version,
-            self.dimension,
-            elevation,
-        )?;
-        world.terrain = self.terrain;
-        world.contours = self.terrain && self.contours;
-        world.layers = features::visible(self.layers, self.dimension);
-        world.large_biomes = self.large_biomes(cx);
-        Ok((world, center))
-    }
-
-    /// Whether the edition picker selects Large Biomes.
-    pub(super) fn large_biomes(&self, cx: &App) -> bool {
-        let large = crate::i18n::tr(cx, EDITIONS[1]);
-        self.edition
-            .read(cx)
-            .selected_value()
-            .is_some_and(|label| label == large)
     }
 
     fn generate(&mut self, cx: &mut Context<'_, Self>) {
@@ -351,10 +351,7 @@ impl Lab {
         self.refresh(cx);
     }
     fn invalidate(&mut self, world: World, cx: &mut App) {
-        let same_map = self.world.is_some_and(|mut old| {
-            old.layers = world.layers;
-            old == world
-        });
+        let same_map = self.world.is_some_and(|old| old.same_map(world));
         if same_map {
             self.tiles.reset_markers();
         } else {

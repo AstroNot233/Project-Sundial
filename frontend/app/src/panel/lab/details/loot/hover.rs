@@ -63,14 +63,10 @@ impl Inspector {
         if self.loot.cache.contains_key(&id) {
             return;
         }
-        let container = self.layout.as_ref().and_then(|layout| {
-            layout
-                .insight
-                .containers
-                .iter()
-                .find(|c| c.id == id)
-                .cloned()
-        });
+        let container = self
+            .layout
+            .as_ref()
+            .and_then(|layout| layout.insight.containers().find(|c| c.id == id).cloned());
         let (Some(container), Some((root, world))) = (container, self.source.clone()) else {
             return;
         };

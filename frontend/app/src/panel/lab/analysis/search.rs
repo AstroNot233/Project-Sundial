@@ -74,8 +74,7 @@ async fn read(source: Source, marker: Marker, budget: usize) -> Result<Read, Str
     let renderer = Renderer::acquire(0).map_err(|error| format!("{error:?}"))?;
     let insight = renderer.insight(&source.root, source.world, marker).await?;
     let inside = insight
-        .containers
-        .iter()
+        .containers()
         .filter(|chest| contains(source.rect, [chest.x, chest.z]))
         .take(budget)
         .cloned()
@@ -90,68 +89,74 @@ async fn read(source: Source, marker: Marker, budget: usize) -> Result<Read, Str
     Ok(Read { insight, loot })
 }
 
-async fn discover(
-    source: &Source,
-    kinds: &[axlauncher_core::desktop::seed_map::Feature],
-    view: &WeakEntity<AreaPanel>,
-    generation: u64,
-    cx: &mut AsyncApp,
-) -> Option<Vec<Marker>> {
-    let bounds = padded(source.rect);
-    let mut found = BTreeSet::new();
-    for region in discovery_regions(bounds) {
-        let (job_source, kinds) = (source.clone(), kinds.to_vec());
-        let markers = cx
-            .background_spawn(async move {
-                let renderer = Renderer::acquire(0)?;
-                renderer
-                    .structures_in(&job_source.root, job_source.world, region, bounds, &kinds)
-                    .await
-            })
-            .await;
-        let keep = view.update(cx, |panel, cx| panel.discovered(generation, &markers, cx));
-        if !keep.unwrap_or(false) {
-            return None;
-        }
-        found.extend(markers.into_iter().flatten());
-        if found.len() >= MAX_STRUCTURES {
-            break;
-        }
-    }
-    Some(found.into_iter().take(MAX_STRUCTURES).collect())
-}
-
-async fn run(
+async fn region_markers(
     source: Source,
     kinds: Vec<axlauncher_core::desktop::seed_map::Feature>,
-    generation: u64,
-    view: WeakEntity<AreaPanel>,
-    cx: &mut AsyncApp,
-) {
-    let Some(markers) = discover(&source, &kinds, &view, generation, cx).await else {
-        return;
-    };
-    let total = markers.len();
-    let started = view.update(cx, |panel, cx| panel.analyzing(generation, total, cx));
-    if !started.unwrap_or(false) {
-        return;
+    region: axlauncher_core::desktop::seed_map::Region,
+    bounds: Rect,
+) -> Result<Vec<Marker>, axlauncher_core::desktop::seed_map::InvalidSlice> {
+    Renderer::acquire(0)?
+        .structures_in(&source.root, source.world, region, bounds, &kinds)
+        .await
+}
+
+impl AreaPanel {
+    async fn discover(
+        source: &Source,
+        kinds: &[axlauncher_core::desktop::seed_map::Feature],
+        view: &WeakEntity<AreaPanel>,
+        generation: u64,
+        cx: &mut AsyncApp,
+    ) -> Option<Vec<Marker>> {
+        let bounds = padded(source.rect);
+        let mut found = BTreeSet::new();
+        let mut regions = discovery_regions(bounds).into_iter();
+        while found.len() < MAX_STRUCTURES
+            && let Some(region) = regions.next()
+        {
+            let job = region_markers(source.clone(), kinds.to_vec(), region, bounds);
+            let markers = cx.background_spawn(job).await;
+            let keep = view.update(cx, |panel, cx| panel.discovered(generation, &markers, cx));
+            keep.ok().filter(|active| *active)?;
+            found.extend(markers.ok()?);
+        }
+        Some(found.into_iter().take(MAX_STRUCTURES).collect())
     }
-    for marker in markers {
-        let budget = view
-            .update(cx, |panel, _| panel.container_budget())
-            .unwrap_or(0);
-        let result = cx
-            .background_spawn(read(source.clone(), marker, budget))
-            .await;
-        let keep = view.update(cx, |panel, cx| {
-            panel.searched(generation, marker, result, cx)
-        });
-        if !keep.unwrap_or(false) {
+
+    async fn run_search(
+        source: Source,
+        kinds: Vec<axlauncher_core::desktop::seed_map::Feature>,
+        generation: u64,
+        view: WeakEntity<AreaPanel>,
+        cx: &mut AsyncApp,
+    ) {
+        let Some(markers) = Self::discover(&source, &kinds, &view, generation, cx).await else {
+            return;
+        };
+        let total = markers.len();
+        let started = view.update(cx, |panel, cx| panel.analyzing(generation, total, cx));
+        if !started.unwrap_or(false) {
             return;
         }
+        let mut markers = markers.into_iter();
+        let mut active = true;
+        let id = generation;
+        while active && let Some(marker) = markers.next() {
+            let budget = view
+                .update(cx, |panel, _| panel.container_budget())
+                .unwrap_or(0);
+            let result = cx
+                .background_spawn(read(source.clone(), marker, budget))
+                .await;
+            let keep = view.update(cx, |panel, cx| panel.searched(id, marker, result, cx));
+            active = keep.unwrap_or(false);
+        }
+        if !active {
+            return;
+        }
+        let finish = view.update(cx, |panel, cx| panel.finish(generation, cx));
+        finish.unwrap_or_else(|error| tracing::debug!(%error, "Area analysis closed"));
     }
-    let finish = view.update(cx, |panel, cx| panel.finish(generation, cx));
-    finish.unwrap_or_else(|error| tracing::debug!(%error, "Area analysis closed"));
 }
 
 /// Items whose id or translated name contains the lowercase query.
@@ -195,7 +200,7 @@ impl AreaPanel {
             rect: self.rect,
         };
         let kinds = self.scope.structures.clone();
-        cx.spawn(async move |view, cx| run(source, kinds, generation, view, cx).await)
+        cx.spawn(async move |view, cx| Self::run_search(source, kinds, generation, view, cx).await)
             .detach();
         cx.notify();
     }
@@ -272,10 +277,7 @@ impl AreaPanel {
     }
 
     pub(super) fn catalog(&self, cx: &axlauncher_ui::App) -> Arc<Items> {
-        self.owner
-            .upgrade()
-            .map(|lab| lab.read(cx).items.clone())
-            .unwrap_or_default()
+        self.items.read(cx).clone()
     }
 }
 

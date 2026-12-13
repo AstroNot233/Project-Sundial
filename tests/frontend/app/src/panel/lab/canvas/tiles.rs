@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+use crate::panel::lab::Lab;
 use axlauncher_core::desktop::seed_map::Feature;
+use axlauncher_ui::AppContext;
 use axlauncher_ui::{WindowOptions, kit, point, px};
 use gpui::{TestAppContext, VisualTestContext};
 

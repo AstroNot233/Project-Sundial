@@ -4,17 +4,10 @@
 //! Right-drag selects a rectangular area for analysis.
 
 use super::Lab;
-use axlauncher_ui::{Context, Entity, Pixels, Point, Window};
+use axlauncher_ui::{Context, Pixels, Point, Window};
 
 /// A drag must travel this far before it selects an area instead of opening the marker draft.
 const AREA_THRESHOLD: f32 = 4.;
-
-#[derive(Default)]
-pub(super) struct Area {
-    pub drag: Option<[[i32; 2]; 2]>,
-    pub selected: Option<[[i32; 2]; 2]>,
-    pub panel: Option<Entity<super::analysis::AreaPanel>>,
-}
 
 /// Orders two corners into an inclusive minimum and maximum block.
 pub(super) fn normalized([a, b]: [[i32; 2]; 2]) -> [[i32; 2]; 2] {

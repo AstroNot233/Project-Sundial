@@ -8,6 +8,7 @@ use super::{
     camera::{MAX_SCALE, MIN_SCALE},
 };
 use crate::i18n::tr;
+mod status;
 use axlauncher_core::desktop::seed_map::Dimension;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
@@ -22,7 +23,7 @@ const EDGE: f32 = 12.;
 /// Bottom-bar actions share one width so the bar reads as a single toolbar.
 const ACTION_WIDTH: f32 = 116.;
 
-fn floating(cx: &Context<'_, Lab>) -> Div {
+fn floating(cx: &axlauncher_ui::App) -> Div {
     let surfaces = SurfaceLevels::current(cx);
     div()
         .absolute()

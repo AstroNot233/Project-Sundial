@@ -37,7 +37,7 @@ impl Renderer {
     pub async fn structures_in(
         &self,
         root: &DataRoot,
-        mut world: World,
+        world: World,
         region: Region,
         rect: Rect,
         kinds: &[Feature],
@@ -46,7 +46,7 @@ impl Renderer {
         for &kind in kinds {
             layers.set(kind, true);
         }
-        world.layers = layers;
+        let world = world.with_layers(layers);
         let markers = self.markers(root, world, region).await?;
         Ok(markers
             .into_iter()

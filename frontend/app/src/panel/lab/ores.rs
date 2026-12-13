@@ -3,21 +3,11 @@
 
 //! The ore display mode: the original ore table, the scan cache and the visible candidates.
 
-mod art;
-mod marks;
-mod scan;
-mod view;
-
-pub(super) use art::OreArt;
-use view::RangeSliders;
-
 use axlauncher_core::desktop::seed_map::{Dimension, ores::OreKind};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
 /// Ores scan only when the map shows at most this many blocks per pixel.
 pub(super) const ORE_MAX_SCALE: f64 = 0.25;
-const CACHE_LIMIT: usize = 6_000;
-const CACHE_TARGET: usize = 5_400;
 /// The Y range when no ore is selected.
 const FULL_RANGE: [i32; 2] = [-64, 319];
 
@@ -272,33 +262,15 @@ impl Hit {
     }
 }
 
-/// What a scan context depends on; a change discards the chunk cache.
-#[derive(Clone, PartialEq, Eq)]
-struct ScanKey {
-    world: axlauncher_core::desktop::seed_map::World,
-    kinds: BTreeSet<OreKind>,
-}
-
-/// Ore selection, Y filter, chunk cache and scan progress.
 #[derive(Default)]
-pub(super) struct OreLayer {
-    pub selected: BTreeSet<OreKind>,
-    pub y_min: Option<i32>,
-    pub y_max: Option<i32>,
-    cache: HashMap<[i32; 2], Vec<Hit>>,
-    key: Option<ScanKey>,
-    generation: u64,
-    pub scanning: bool,
-    pub truncated: bool,
-    pub processed: usize,
-    pub total: usize,
-    pub failed: bool,
-    pub hits: Vec<Hit>,
-    pub sliders: Option<RangeSliders>,
+pub(super) struct OreFilter {
+    selected: BTreeSet<OreKind>,
+    y_min: Option<i32>,
+    y_max: Option<i32>,
 }
 
-impl OreLayer {
-    pub fn with_default() -> Self {
+impl OreFilter {
+    pub(super) fn with_default() -> Self {
         Self {
             selected: BTreeSet::from([OreKind::Diamond]),
             ..Self::default()
@@ -306,7 +278,7 @@ impl OreLayer {
     }
 
     /// The selection limited to ores that generate in `dimension`.
-    pub fn active(&self, available: &[OreKind]) -> BTreeSet<OreKind> {
+    pub(super) fn active(&self, available: &[OreKind]) -> BTreeSet<OreKind> {
         self.selected
             .iter()
             .copied()
@@ -314,36 +286,52 @@ impl OreLayer {
             .collect()
     }
 
-    pub fn y_bounds(&self, available: &[OreKind]) -> [i32; 2] {
+    pub(super) fn y_bounds(&self, available: &[OreKind]) -> [i32; 2] {
         let [low, high] = y_range(&self.active(available));
         let min = self.y_min.unwrap_or(low).clamp(low, high);
         let max = self.y_max.unwrap_or(high).clamp(min, high);
         [min, max]
     }
 
-    pub fn reset_range(&mut self) {
+    pub(super) fn reset_range(&mut self) {
         self.y_min = None;
         self.y_max = None;
     }
 
-    pub fn stop(&mut self) {
-        self.generation += 1;
-        self.scanning = false;
+    pub(super) fn includes(&self, kind: OreKind) -> bool {
+        self.selected.contains(&kind)
     }
 
-    fn prune(&mut self, center: [i32; 2]) {
-        if self.cache.len() <= CACHE_LIMIT {
-            return;
+    pub(super) fn ensure_selection(&mut self, available: &[OreKind]) {
+        if self.active(available).is_empty()
+            && let Some(&first) = available.first()
+        {
+            self.selected.insert(first);
         }
-        let distance = |[cx, cz]: [i32; 2]| {
-            let (dx, dz) = (i64::from(cx - center[0]), i64::from(cz - center[1]));
-            dx * dx + dz * dz
-        };
-        let mut chunks = self.cache.keys().copied().collect::<Vec<_>>();
-        chunks.sort_by_key(|&chunk| std::cmp::Reverse(distance(chunk)));
-        let excess = self.cache.len() - CACHE_TARGET;
-        for chunk in chunks.into_iter().take(excess) {
-            self.cache.remove(&chunk);
+    }
+
+    pub(super) fn bulk(&mut self, action: u8, available: Vec<OreKind>) {
+        match action {
+            0 => self.selected.extend(available),
+            1 => self.selected.retain(|kind| !available.contains(kind)),
+            _ => {
+                self.selected = Self::with_default().selected;
+                self.ensure_selection(&available);
+            }
+        }
+    }
+
+    pub(super) fn set_bound(&mut self, lower: bool, value: i32, [low, high]: [i32; 2]) {
+        if lower {
+            self.y_min = Some(value.min(high));
+        } else {
+            self.y_max = Some(value.max(low));
+        }
+    }
+
+    pub(super) fn toggle(&mut self, kind: OreKind) {
+        if !self.selected.remove(&kind) {
+            self.selected.insert(kind);
         }
     }
 }

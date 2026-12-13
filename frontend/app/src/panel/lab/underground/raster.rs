@@ -3,9 +3,10 @@
 
 //! A banded, multithreaded rasterizer for textured block faces with a depth buffer.
 
-use super::band::{Band, paint_band};
+mod band;
 use super::mesh::{Face, Layer};
 use super::textures::Textures;
+use band::{Band, paint_band};
 use std::sync::Arc;
 
 /// Vertical field of view, as the original walk view.

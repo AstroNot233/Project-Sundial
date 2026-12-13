@@ -3,15 +3,17 @@
 
 //! Ore candidates on the canvas, their hit testing, popup details and status chip.
 
-use super::{Hit, ORE_MAX_SCALE, label_key};
+use super::ores::{Hit, ORE_MAX_SCALE, label_key};
 use crate::i18n::tr;
-use crate::panel::lab::{Lab, mode::Mode, paint::completion_badge, popup::Pick, stage::icon_scale};
-use axlauncher_core::desktop::seed_map::Dimension;
+use crate::panel::lab::{
+    Lab, Mode, Pick,
+    markers::{completion_badge, icon_scale},
+};
+
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    AnyElement, App, Bounds, CheckboxState, Context, Corners, DesignIcon, IconName, Label, Pixels,
-    Point, SurfaceLevels, Window, div, fill, outline, point, px, quiet_checkbox, rgb, rgba, size,
-    v_flex,
+    AnyElement, App, Bounds, CheckboxState, Context, Corners, Pixels, Point, SurfaceLevels, Window,
+    div, fill, outline, point, px, quiet_checkbox, rgb, rgba, size, v_flex,
 };
 
 /// Candidates outside the view by more than this are skipped.
@@ -19,21 +21,6 @@ const CULL: f32 = 20.;
 const FALLBACK_FILL: u32 = 0xB6B7BA;
 const STROKE: u32 = 0x0F1214D1;
 const SELECTED_STROKE: u32 = 0xFFFFFF;
-
-#[derive(Clone, Copy)]
-enum Glyph {
-    Pickaxe,
-    Spinner,
-}
-
-impl Glyph {
-    fn icon(self) -> axlauncher_ui::Icon {
-        match self {
-            Self::Pickaxe => axlauncher_ui::Icon::new(DesignIcon::Pickaxe).size_3(),
-            Self::Spinner => axlauncher_ui::Icon::new(IconName::RefreshCw).size_3(),
-        }
-    }
-}
 
 /// Side of a candidate square: about one block when zoomed in, never under 10 px.
 fn marker_side(scale: f64, selected: bool) -> f32 {
@@ -61,8 +48,7 @@ impl Lab {
         let view = self.camera.bounds.dilate(px(CULL));
         let visible = self
             .ores
-            .hits
-            .iter()
+            .hits()
             .filter(|hit| view.contains(&self.ore_point(**hit)));
         for &hit in visible {
             self.paint_ore(hit, mined.contains(&hit.key()), window);
@@ -108,8 +94,7 @@ impl Lab {
             f32::from(delta.x).abs().max(f32::from(delta.y).abs())
         };
         self.ores
-            .hits
-            .iter()
+            .hits()
             .filter(|hit| distance(hit) <= half)
             .min_by(|a, b| distance(a).total_cmp(&distance(b)))
             .copied()
@@ -178,53 +163,5 @@ impl Lab {
         )
         .on_change(move |_, _, window, cx| toggle(&(), window, cx))
         .into_any_element()
-    }
-
-    /// The chip text and its glyph: a pickaxe for limits, a spinner while scanning, none otherwise.
-    fn ore_status_text(&self, cx: &App) -> Option<(Option<Glyph>, String)> {
-        if self.mode != Mode::Ores {
-            return None;
-        }
-        if self.camera.scale > ORE_MAX_SCALE {
-            return Some((
-                Some(Glyph::Pickaxe),
-                tr(cx, "seed-map.zoom-to-scan-ores").to_owned(),
-            ));
-        }
-        if self.dimension == Dimension::End {
-            return Some((
-                Some(Glyph::Pickaxe),
-                tr(cx, "seed-map.no-ores-in-end").to_owned(),
-            ));
-        }
-        if self.ores.failed {
-            return Some((None, tr(cx, "seed-map.ore-scan-failed").to_owned()));
-        }
-        if self.ores.scanning {
-            let text = tr(cx, "seed-map.scanning-ores")
-                .replace("{processed}", &self.ores.processed.to_string())
-                .replace("{total}", &self.ores.total.to_string());
-            return Some((Some(Glyph::Spinner), text));
-        }
-        if self.tiles.loading() {
-            return Some((Some(Glyph::Spinner), tr(cx, "seed-map.loading").to_owned()));
-        }
-        let key = if self.ores.truncated {
-            "seed-map.ore-truncated"
-        } else {
-            "seed-map.ore-candidate"
-        };
-        Some((None, tr(cx, key).to_owned()))
-    }
-
-    /// The ore mode's status replaces the loading chip at the top center.
-    pub(in crate::panel::lab) fn ore_status(&self, cx: &Context<'_, Self>) -> Option<AnyElement> {
-        let (icon, text) = self.ore_status_text(cx)?;
-        Some(crate::panel::lab::overlays::top_center(
-            self.chip(cx)
-                .max_w(px(420.))
-                .when_some(icon, |chip, glyph| chip.child(glyph.icon()))
-                .child(Label::new(text).id("map-ore-status").text_xs()),
-        ))
     }
 }

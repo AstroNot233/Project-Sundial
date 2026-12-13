@@ -167,6 +167,13 @@ impl Icons {
         })
     }
 
+    fn install_biomes(&mut self, loaded: Result<HashMap<u8, Arc<RenderImage>>, image::ImageError>) {
+        match loaded {
+            Ok(biomes) => self.biomes = biomes,
+            Err(error) => tracing::warn!(%error, "Could not decode biome artwork"),
+        }
+    }
+
     pub fn biome(&self, id: u8) -> Option<Arc<RenderImage>> {
         self.biomes.get(&id).cloned()
     }
@@ -266,10 +273,7 @@ impl Lab {
         loaded: Result<HashMap<u8, Arc<RenderImage>>, image::ImageError>,
         cx: &mut Context<'_, Self>,
     ) {
-        match loaded {
-            Ok(biomes) => self.icons.biomes = biomes,
-            Err(error) => tracing::warn!(%error, "Could not decode biome artwork"),
-        }
+        self.icons.install_biomes(loaded);
         cx.notify();
     }
 

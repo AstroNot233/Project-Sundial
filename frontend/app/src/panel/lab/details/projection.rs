@@ -86,6 +86,18 @@ impl Projection {
         }
     }
 
+    fn pan_delta(&self, delta: [f32; 2]) -> [f64; 3] {
+        let scale = self.scale.max(f32::EPSILON);
+        self.axes
+            .map(|row| f64::from((row[0] * delta[0] + row[1] * delta[1]) / scale))
+    }
+
+    fn edges(&self, min: [i32; 3], max: [i32; 3]) -> [Vec3; 3] {
+        std::array::from_fn(|axis| {
+            self.axes[axis].map(|value| value * self.scale * (max[axis] + 1 - min[axis]) as f32)
+        })
+    }
+
     fn project(&self, at: [i32; 3]) -> Vec3 {
         let offset: Vec3 = std::array::from_fn(|i| (f64::from(at[i]) - self.center[i]) as f32);
         std::array::from_fn(|i| {
@@ -102,12 +114,8 @@ impl Projection {
 /// Rotation and zoom then turn around the new view centre.
 pub(super) fn panned(layout: &Layout, orbit: Orbit, delta: [f32; 2]) -> [f64; 3] {
     let projection = Projection::new(layout, orbit);
-    let scale = projection.scale.max(f32::EPSILON);
-    std::array::from_fn(|axis| {
-        let row = projection.axes[axis];
-        let world = (row[0] * delta[0] + row[1] * delta[1]) / scale;
-        orbit.pan[axis] - f64::from(world)
-    })
+    let shift = projection.pan_delta(delta);
+    std::array::from_fn(|axis| orbit.pan[axis] - shift[axis])
 }
 
 /// Chests draw over walls, as the original preview's X-ray markers.
@@ -133,8 +141,7 @@ fn chest_points(layout: &Layout, projection: &Projection) -> Vec<(u32, [f32; 2])
         .unwrap_or_default();
     layout
         .insight
-        .containers
-        .iter()
+        .containers()
         .map(|chest| {
             let at = [chest.x, chest.y.unwrap_or((low + high) / 2), chest.z];
             let [x, y, _] = projection.project(at);
@@ -178,10 +185,7 @@ struct Surface {
 impl Surface {
     fn cuboid(&mut self, min: [i32; 3], max: [i32; 3], color: [u8; 3], outline: bool) {
         let origin = self.projection.project(min);
-        let edges: [Vec3; 3] = std::array::from_fn(|i| {
-            self.projection.axes[i]
-                .map(|x| x * self.projection.scale * (max[i] + 1 - min[i]) as f32)
-        });
+        let edges = self.projection.edges(min, max);
         for (normal, u, v, shade) in [(0, 1, 2, 0.76), (1, 2, 0, 1.), (2, 0, 1, 0.59)] {
             let dir = edges[normal];
             let start = face_origin(origin, dir);

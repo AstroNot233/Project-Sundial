@@ -221,11 +221,14 @@ fn assert_seed_features(
     data: &axlauncher_core::desktop::data::DataRoot,
 ) {
     use axlauncher_core::desktop::seed_map::{Dimension, Feature, Region, World};
-    let mut world = World::new("10292992", "1.21.3", Dimension::Overworld, 64).unwrap();
-    world.layers.toggle(Feature::Village);
-    world.layers.toggle(Feature::Stronghold);
-    world.layers.toggle(Feature::Spawn);
-    world.contours = true;
+    let mut layers = axlauncher_core::desktop::seed_map::Layers::default();
+    for feature in [Feature::Village, Feature::Stronghold, Feature::Spawn] {
+        layers.set(feature, true);
+    }
+    let world = World::new("10292992", "1.21.3", Dimension::Overworld, 64)
+        .unwrap()
+        .with_layers(layers)
+        .with_terrain(true, true);
     let region = Region {
         x: -2048,
         z: -2048,
@@ -250,8 +253,11 @@ fn assert_seed_features(
         let [x, z] = marker.at;
         assert!((-2048..2048).contains(&x) && (-2048..2048).contains(&z));
     }
-    let mut nether = World::new("10292992", "26.3", Dimension::Nether, 64).unwrap();
-    nether.layers.toggle(Feature::NetherFossil);
+    let mut layers = axlauncher_core::desktop::seed_map::Layers::default();
+    layers.set(Feature::NetherFossil, true);
+    let nether = World::new("10292992", "26.3", Dimension::Nether, 64)
+        .unwrap()
+        .with_layers(layers);
     let region = Region {
         x: -512,
         z: -512,
@@ -279,8 +285,11 @@ fn assert_city_models(
         (Dimension::Overworld, Feature::AncientCity),
         (Dimension::End, Feature::EndCity),
     ] {
-        let mut world = World::new("10292992", "26.3", dim, 128).unwrap();
-        world.layers.toggle(kind);
+        let mut layers = axlauncher_core::desktop::seed_map::Layers::default();
+        layers.set(kind, true);
+        let world = World::new("10292992", "26.3", dim, 128)
+            .unwrap()
+            .with_layers(layers);
         let tile = run(renderer.render(data, world, region)).unwrap();
         let marker = *tile.markers.first().expect("city in positive quadrant");
         let layout = run(renderer.structure(data, world, marker)).unwrap();
@@ -310,8 +319,7 @@ fn assert_container_loot(
         "{marker:?}"
     );
     let chest = insight
-        .containers
-        .iter()
+        .containers()
         .find(|chest| chest.table.is_some())
         .expect("a chest with a loot table");
     let loot = run(renderer.loot(data, world, marker, chest)).unwrap();

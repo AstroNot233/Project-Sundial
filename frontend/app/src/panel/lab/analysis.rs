@@ -8,7 +8,7 @@ mod results;
 mod search;
 mod view;
 
-use super::{Lab, features, mode::Mode};
+use super::{Lab, Mode, features};
 use axlauncher_core::desktop::{
     data::DataRoot,
     seed_map::{
@@ -17,7 +17,7 @@ use axlauncher_core::desktop::{
         ores::{ORE_MIN_VERSION, OreKind},
     },
 };
-use axlauncher_ui::{AppContext, Context, Entity, InputState, WeakEntity, Window};
+use axlauncher_ui::{AppContext, Context, Entity, EventEmitter, InputState, Window};
 
 /// Mineral counting scans at most this many chunks, like the original.
 pub(super) const ORE_MAX_CHUNKS: i64 = 16_536;
@@ -96,8 +96,21 @@ pub(super) struct Scope {
     pub structures: Vec<Feature>,
 }
 
+#[derive(Default)]
+pub(super) struct Area {
+    pub drag: Option<[[i32; 2]; 2]>,
+    pub selected: Option<[[i32; 2]; 2]>,
+    pub panel: Option<Entity<AreaPanel>>,
+}
+
+enum AnalysisAction {
+    Close,
+    Locate([i32; 2]),
+}
+impl EventEmitter<AnalysisAction> for AreaPanel {}
+
 pub(super) struct AreaPanel {
-    owner: WeakEntity<Lab>,
+    items: Entity<std::sync::Arc<super::items::Items>>,
     rect: Rect,
     scope: Scope,
     tab: AreaTab,
@@ -166,8 +179,29 @@ impl Lab {
         let Some(scope) = self.analysis_scope(cx) else {
             return;
         };
-        let owner = cx.weak_entity();
-        self.area.panel = Some(cx.new(|cx| AreaPanel::new(owner, rect, scope, window, cx)));
+        let panel = cx.new(|cx| AreaPanel::new(self.items.clone(), rect, scope, window, cx));
+        cx.subscribe_in(&panel, window, Self::analysis_action)
+            .detach();
+        self.area.panel = Some(panel);
+    }
+
+    fn analysis_action(
+        &mut self,
+        panel: &Entity<AreaPanel>,
+        action: &AnalysisAction,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if self.area.panel.as_ref() != Some(panel) {
+            return;
+        }
+        match *action {
+            AnalysisAction::Close => {
+                self.close_analysis();
+                cx.notify();
+            }
+            AnalysisAction::Locate(at) => self.locate_chest(at, window, cx),
+        }
     }
 
     /// Clears the selection and its pane when the world it analyzed changes.
@@ -179,7 +213,7 @@ impl Lab {
     fn locate_chest(&mut self, at: [i32; 2], window: &mut Window, cx: &mut Context<'_, Self>) {
         self.center_on(at, window, cx);
         self.pin = Some(at);
-        self.pick = super::popup::Pick::Point;
+        self.pick = super::Pick::Point;
         cx.notify();
     }
 
@@ -191,7 +225,7 @@ impl Lab {
 
 impl AreaPanel {
     fn new(
-        owner: WeakEntity<Lab>,
+        items: Entity<std::sync::Arc<super::items::Items>>,
         rect: Rect,
         scope: Scope,
         window: &mut Window,
@@ -207,7 +241,7 @@ impl AreaPanel {
         let query = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
         cx.subscribe(&query, Self::query_event).detach();
         Self {
-            owner,
+            items,
             rect,
             scope,
             tab: AreaTab::default(),
@@ -285,21 +319,6 @@ impl AreaPanel {
             discovering,
         };
         self.generation
-    }
-
-    fn close(&self, cx: &mut Context<'_, Self>) {
-        self.owner
-            .update(cx, |lab, cx| {
-                lab.close_analysis();
-                cx.notify();
-            })
-            .unwrap_or_else(|error| tracing::debug!(%error, "Map released"));
-    }
-
-    fn locate(&self, at: [i32; 2], window: &mut Window, cx: &mut Context<'_, Self>) {
-        self.owner
-            .update(cx, |lab, cx| lab.locate_chest(at, window, cx))
-            .unwrap_or_else(|error| tracing::debug!(%error, "Map released"));
     }
 
     fn feature_label(kind: Feature, cx: &axlauncher_ui::App) -> &'static str {

@@ -236,7 +236,7 @@ fn assemble(native: Native, marker: Marker, pack: Pack) -> Result<Layout, String
     let mut layout = Layout {
         parts: vec![],
         blocks: vec![],
-        chests: insight.containers.iter().map(|c| [c.x, c.z]).collect(),
+        chests: insight.containers().map(|c| [c.x, c.z]).collect(),
         partial: native.truncated
             || has("partial_layout")
             || has("jigsaw_pool_or_template_unsupported"),

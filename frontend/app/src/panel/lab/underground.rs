@@ -3,7 +3,6 @@
 
 //! The underground X-ray fly view: chunk streaming around the camera, then a CPU-rendered frame.
 
-mod band;
 mod fly;
 mod mesh;
 mod raster;
@@ -19,7 +18,7 @@ use axlauncher_core::desktop::{
     },
 };
 use axlauncher_ui::{
-    AppContext, Bounds, Context, Entity, FocusHandle, Pixels, Point, RenderImage, WeakEntity,
+    AppContext, Bounds, Context, Entity, EventEmitter, FocusHandle, Pixels, Point, RenderImage,
 };
 use raster::{Camera, ChunkFaces};
 use std::{
@@ -45,8 +44,10 @@ struct Loaded {
     volume: Arc<Volume>,
 }
 
+struct Exit;
+impl EventEmitter<Exit> for Fly {}
+
 pub(super) struct Fly {
-    owner: WeakEntity<Lab>,
     root: DataRoot,
     world: World,
     textures: Option<Arc<Textures>>,
@@ -126,7 +127,6 @@ async fn generate(
 
 impl Fly {
     pub(super) fn new(
-        owner: WeakEntity<Lab>,
         root: DataRoot,
         world: World,
         center: [f64; 2],
@@ -143,7 +143,6 @@ impl Fly {
         .detach();
         cx.on_release(|fly, cx| fly.discard(cx)).detach();
         Self {
-            owner,
             root,
             world,
             textures: None,
@@ -283,19 +282,19 @@ impl Fly {
         self.failed.is_none() && (self.loading.is_some() || self.textures.is_none())
     }
 
-    fn close(&self, window: &mut axlauncher_ui::Window, cx: &mut Context<'_, Self>) {
-        self.owner
-            .update(cx, |lab, cx| {
-                lab.set_mode(super::mode::Mode::Structures, window, cx)
-            })
-            .unwrap_or_else(|error| tracing::debug!(%error, "Map released"));
+    fn close(&self, cx: &mut Context<'_, Self>) {
+        cx.emit(Exit);
     }
 }
 
 impl Lab {
     /// Keeps one fly view for the current world while underground mode is shown.
-    pub(super) fn sync_underground(&mut self, cx: &mut Context<'_, Self>) {
-        let wanted = self.mode == super::mode::Mode::Underground;
+    pub(super) fn sync_underground(
+        &mut self,
+        window: &axlauncher_ui::Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let wanted = self.mode == super::Mode::Underground;
         let Some((root, world)) = self.root.clone().zip(self.world).filter(|_| wanted) else {
             self.underground = None;
             return;
@@ -307,9 +306,13 @@ impl Lab {
         if current {
             return;
         }
-        let owner = cx.weak_entity();
         let center = self.camera.center;
-        self.underground = Some(cx.new(|cx| Fly::new(owner, root, world, center, cx)));
+        let fly = cx.new(|cx| Fly::new(root, world, center, cx));
+        cx.subscribe_in(&fly, window, |lab, _, _, window, cx| {
+            lab.set_mode(super::Mode::Structures, window, cx)
+        })
+        .detach();
+        self.underground = Some(fly);
     }
 }
 

@@ -3,7 +3,7 @@
 
 //! The layer strip above the map: mode switch, name toggle, icon toggles and the checklist.
 
-use super::{Feature, Lab, features, mode::Mode};
+use super::{Feature, Lab, Mode, features};
 use crate::i18n::tr;
 use axlauncher_core::desktop::seed_map::{Dimension, Layers, Marker};
 use axlauncher_ui::prelude::*;

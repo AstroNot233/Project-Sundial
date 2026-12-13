@@ -3,13 +3,49 @@
 
 //! Translated structure, piece, loot table and effect names, keeping upstream identifiers apart.
 
-use crate::i18n::tr;
+use crate::i18n::{language, tr};
 use crate::panel::lab::biomes::{BIOMES, biome};
+use crate::panel::lab::items::Items;
 use axlauncher_core::desktop::seed_map::{Feature, structure::Variant};
 use axlauncher_ui::App;
 use keys::{end_key, piece_key, ship_key, table_key};
 
 mod keys;
+
+/// Vanilla names the curses differently from their enchantment ids.
+pub(super) fn enchantment_name(id: &str, items: &Items, cx: &App) -> String {
+    let path = id.trim_start_matches("minecraft:");
+    let path = match path {
+        "curse_of_binding" => "binding_curse",
+        "curse_of_vanishing" => "vanishing_curse",
+        other => other,
+    };
+    items
+        .translate(&format!("enchantment.minecraft.{path}"), language(cx))
+        .unwrap_or_else(|| tr(cx, "seed-map.names.unknown-enchantment").to_owned())
+}
+
+pub(super) fn enchantment_level(level: u32, items: &Items, cx: &App) -> String {
+    items
+        .translate(&format!("enchantment.level.{level}"), language(cx))
+        .unwrap_or_else(|| level.to_string())
+}
+
+pub(super) fn effect_text(effect: &str, duration: Option<u32>, items: &Items, cx: &App) -> String {
+    let path = effect.trim_start_matches("minecraft:");
+    let name = items
+        .translate(&format!("effect.minecraft.{path}"), language(cx))
+        .unwrap_or_else(|| tr(cx, "seed-map.names.unknown-effect").to_owned());
+    let time = duration
+        .filter(|_| !is_instant(effect))
+        .and_then(effect_duration);
+    match time {
+        Some(time) => tr(cx, "seed-map.details.effect-duration")
+            .replace("{name}", &name)
+            .replace("{duration}", &time),
+        None => name,
+    }
+}
 
 /// Shipwreck templates in the engine's start order; the second half is degraded.
 const SHIP_TEMPLATES: [&str; 10] = [

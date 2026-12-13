@@ -107,7 +107,7 @@ impl Fly {
                 secondary_button("underground-back", false, cx)
                     .icon(IconName::ArrowLeft)
                     .label(tr(cx, "seed-map.underground-3d.back"))
-                    .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
             )
             .child(
                 Label::new(tr(cx, "seed-map.underground-3d.title"))
@@ -273,7 +273,7 @@ fn crosshair() -> AnyElement {
         .into_any_element()
 }
 
-fn hint(cx: &Context<'_, Fly>) -> AnyElement {
+fn hint(cx: &axlauncher_ui::App) -> AnyElement {
     div()
         .absolute()
         .bottom(px(48.))

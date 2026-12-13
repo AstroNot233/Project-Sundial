@@ -3,7 +3,7 @@
 
 //! Ore toggle images and pixel-art map textures, derived once from the bundled artwork.
 
-use super::{Art, ORES};
+use super::ores::{Art, ORES, OreDef};
 use crate::panel::lab::{InvalidSlice, Lab, icons::render_image, items::Items};
 use axlauncher_core::desktop::seed_map::ores::OreKind;
 use axlauncher_ui::{AppContext, Context, RenderImage};
@@ -66,7 +66,7 @@ impl OreArt {
         art
     }
 
-    fn add_ore(&mut self, ore: &super::OreDef, items: &Items) {
+    fn add_ore(&mut self, ore: &OreDef, items: &Items) {
         if let Some(source) = pixels(ore.image, items) {
             self.buttons.insert(ore.kind, button(&source));
         }
@@ -100,7 +100,7 @@ impl OreArt {
 impl Lab {
     /// Decodes the item atlas and the ore artwork off the UI thread once.
     pub(in crate::panel::lab) fn load_items(&mut self, cx: &mut Context<'_, Self>) {
-        if self.items.is_loaded() || self.items_loading {
+        if self.items.read(cx).is_loaded() || self.items_loading {
             return;
         }
         self.items_loading = true;
@@ -125,7 +125,8 @@ impl Lab {
         self.items_loading = false;
         match loaded {
             Ok((items, art)) => {
-                self.items = Arc::new(items);
+                self.items
+                    .update(cx, |catalog, _| *catalog = Arc::new(items));
                 self.ore_art = art;
             }
             Err(error) => self.error = Some(InvalidSlice::Engine(error.to_string())),

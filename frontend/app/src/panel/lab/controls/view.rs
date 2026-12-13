@@ -3,32 +3,14 @@
 
 //! Page frame: header, configuration card, error banner and the map experience.
 
-use super::Lab;
+use super::{Lab, pickers::dimension_label};
 use crate::i18n::tr;
-use axlauncher_core::desktop::seed_map::{Dimension, InvalidSlice};
+use axlauncher_core::desktop::seed_map::InvalidSlice;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, AnyElement, App, Context, IconName, IntoElement, Label, Render, SurfaceLevels,
     Window, div, h_flex, open_quiet_dialog, px, secondary_button, square_icon_button, v_flex,
 };
-
-/// Labels the three fixed map depths like the original picker.
-pub(super) fn depth_label(elevation: i32, cx: &App) -> String {
-    let key = match elevation {
-        16 => "seed-map.elevation.shallow-underground",
-        -32 => "seed-map.elevation.deep-underground",
-        _ => "seed-map.elevation.surface",
-    };
-    format!("{} (Y={elevation})", tr(cx, key))
-}
-
-pub(super) fn dimension_label(dimension: Dimension, cx: &App) -> &'static str {
-    match dimension {
-        Dimension::Overworld => tr(cx, "seed-map.dimension.overworld"),
-        Dimension::Nether => tr(cx, "seed-map.dimension.nether"),
-        Dimension::End => tr(cx, "seed-map.dimension.end"),
-    }
-}
 
 /// Formats blocks per pixel the way the original scale badge does.
 pub(super) fn scale_text(scale: f64) -> String {
@@ -221,10 +203,10 @@ impl Render for Lab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let expanded = self.chrome.expanded;
         let surfaces = SurfaceLevels::current(cx);
-        if self.mode == super::mode::Mode::Ores {
+        if self.mode == super::Mode::Ores {
             self.sync_range_sliders(window, cx);
         }
-        self.sync_underground(cx);
+        self.sync_underground(window, cx);
         v_flex()
             .id("seed-map-page")
             .size_full()

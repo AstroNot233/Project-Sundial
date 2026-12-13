@@ -3,6 +3,7 @@
 
 //! The loot tab's rows: item art, names, enchantments, effects and sources.
 
+use super::super::labels::{enchantment_level, enchantment_name};
 use super::{
     super::{Inspector, labels},
     Shown,
@@ -25,7 +26,7 @@ impl Inspector {
             .loot
             .select
             .as_ref()
-            .filter(|_| !self.containers().is_empty())
+            .filter(|_| self.containers().next().is_some())
         else {
             return tab
                 .child(Label::new(tr(cx, "seed-map.details.no-loot")))
@@ -131,15 +132,15 @@ impl Inspector {
                 .into_any_element()
         });
         let effect = item.effect.as_deref().map(|effect| {
-            Label::new(effect_text(effect, item.duration, items, cx))
+            Label::new(labels::effect_text(effect, item.duration, items, cx))
                 .text_xs()
                 .into_any_element()
         });
         let source = source
-            .and_then(|id| self.containers().into_iter().find(|c| c.id == id))
+            .and_then(|id| self.containers().find(|c| c.id == id))
             .map(|container| {
                 let text = tr(cx, "seed-map.details.loot-source")
-                    .replace("{container}", &self.container_label(&container, cx));
+                    .replace("{container}", &self.container_label(container, cx));
                 Label::new(text)
                     .text_xs()
                     .text_color(muted)
@@ -167,41 +168,6 @@ impl Inspector {
                     .children(source),
             )
             .into_any_element()
-    }
-}
-
-/// Vanilla names the curses differently from their enchantment ids.
-fn enchantment_name(id: &str, items: &Items, cx: &App) -> String {
-    let path = id.trim_start_matches("minecraft:");
-    let path = match path {
-        "curse_of_binding" => "binding_curse",
-        "curse_of_vanishing" => "vanishing_curse",
-        other => other,
-    };
-    items
-        .translate(&format!("enchantment.minecraft.{path}"), language(cx))
-        .unwrap_or_else(|| tr(cx, "seed-map.names.unknown-enchantment").to_owned())
-}
-
-fn enchantment_level(level: u32, items: &Items, cx: &App) -> String {
-    items
-        .translate(&format!("enchantment.level.{level}"), language(cx))
-        .unwrap_or_else(|| level.to_string())
-}
-
-fn effect_text(effect: &str, duration: Option<u32>, items: &Items, cx: &App) -> String {
-    let path = effect.trim_start_matches("minecraft:");
-    let name = items
-        .translate(&format!("effect.minecraft.{path}"), language(cx))
-        .unwrap_or_else(|| tr(cx, "seed-map.names.unknown-effect").to_owned());
-    let time = duration
-        .filter(|_| !labels::is_instant(effect))
-        .and_then(labels::effect_duration);
-    match time {
-        Some(time) => tr(cx, "seed-map.details.effect-duration")
-            .replace("{name}", &name)
-            .replace("{duration}", &time),
-        None => name,
     }
 }
 

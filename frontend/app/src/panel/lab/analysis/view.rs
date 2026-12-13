@@ -3,32 +3,17 @@
 
 //! The area pane: bounds, tabs, the run controls, progress and results.
 
-use super::{AreaPanel, AreaTab, Status, chunk_count};
+use super::{
+    AreaPanel, AreaTab, Status, chunk_count,
+    results::{note, small},
+};
 use crate::i18n::tr;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    ActiveTheme, AnyElement, App, Context, IconName, IntoElement, Label, ProgressState, QuietTabs,
+    ActiveTheme, AnyElement, Context, IconName, IntoElement, Label, ProgressState, QuietTabs,
     Render, ScrollableElement, Window, div, h_flex, primary_button, quiet_progress,
     secondary_button, square_icon_button, text_input, v_flex,
 };
-
-pub(super) fn note(text: impl Into<String>, cx: &App) -> AnyElement {
-    let text = text.into();
-    Label::new(text.clone())
-        .id(format!("area-note-{text}"))
-        .text_sm()
-        .text_color(cx.theme().muted_foreground)
-        .into_any_element()
-}
-
-pub(super) fn small(text: impl Into<String>, cx: &App) -> AnyElement {
-    let text = text.into();
-    Label::new(text.clone())
-        .id(format!("area-small-{text}"))
-        .text_xs()
-        .text_color(cx.theme().muted_foreground)
-        .into_any_element()
-}
 
 impl AreaPanel {
     fn pick_tab(&mut self, index: usize, cx: &mut Context<'_, Self>) {
@@ -52,7 +37,7 @@ impl AreaPanel {
             false,
             cx,
         )
-        .on_click(cx.listener(|this, _, _, cx| this.close(cx)));
+        .on_click(cx.listener(|_, _, _, cx| cx.emit(super::AnalysisAction::Close)));
         let chunks = tr(cx, "seed-map.area.chunks")
             .replace("{count}", &chunk_count(self.rect).to_string())
             .replace("{width}", &(max[0] - min[0] + 1).to_string())
@@ -147,16 +132,6 @@ impl AreaPanel {
                 .on_click(cx.listener(|this, _, _, cx| this.run(cx)))
                 .into_any_element(),
         ]
-    }
-
-    /// The scan notice for results that are still growing or were cut short.
-    pub(super) fn state_note(&self, cx: &App) -> Option<AnyElement> {
-        let key = match self.status {
-            Status::Running => "seed-map.area.scanning",
-            Status::Canceled | Status::Failed => "seed-map.area.incomplete",
-            _ => return None,
-        };
-        Some(note(tr(cx, key), cx))
     }
 
     fn progress_row(&self, cx: &Context<'_, Self>) -> Option<AnyElement> {

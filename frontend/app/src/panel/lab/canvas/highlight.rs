@@ -68,5 +68,5 @@ impl Tint {
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/frontend/app/src/panel/lab/highlight.rs"]
+#[path = "../../../../../../tests/frontend/app/src/panel/lab/canvas/highlight.rs"]
 mod tests;

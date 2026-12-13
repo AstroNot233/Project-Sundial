@@ -3,7 +3,7 @@
 
 //! Seed history popover, the saved-marker list and custom marker pins on the map.
 
-use super::{Camera, Lab, popup::Pick};
+use super::{Camera, Lab, Pick};
 use crate::i18n::tr;
 use axlauncher_core::desktop::seed_map::history::{SavedMarker, SeedEntry, SeedSource};
 use axlauncher_ui::prelude::*;

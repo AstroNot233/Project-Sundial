@@ -48,7 +48,7 @@ const LIMIT_NOTES: [(&str, &str); 4] = [
 
 fn supported(key: &str, layout: &Layout) -> bool {
     let insight = &layout.insight;
-    let bounded = insight.pieces.iter().filter(|piece| piece.bounded).count();
+    let bounded = insight.pieces().filter(|piece| piece.bounded).count();
     match key {
         "variant" => insight.capabilities.variant,
         "projection" => bounded > 0,
@@ -56,7 +56,7 @@ fn supported(key: &str, layout: &Layout) -> bool {
         "containers" => insight.capabilities.containers,
         "complete" => {
             bounded > 0
-                && bounded == insight.pieces.len()
+                && bounded == insight.pieces().len()
                 && !insight.truncated
                 && !INCOMPLETE.iter().any(|limit| insight.has_limit(limit))
         }
@@ -143,8 +143,7 @@ fn variant_facts(kind: Feature, variant: &Variant, insight: &Insight, cx: &App) 
         facts.extend(fact(tr(cx, "seed-map.details.mirror").into(), value));
     }
     let names = insight
-        .pieces
-        .iter()
+        .pieces()
         .map(|piece| piece.name.clone())
         .collect::<Vec<_>>();
     if let Some((name, id)) = labels::variant(kind, variant, &names, cx) {
@@ -238,31 +237,26 @@ impl Inspector {
     pub(super) fn overview(&self, insight: &Insight, cx: &Context<'_, Self>) -> AnyElement {
         let kind = self.marker.kind;
         let facts = insight
-            .variant
+            .variant()
             .map(|variant| variant_facts(kind, &variant, insight, cx))
             .unwrap_or_default();
         let mut lines = insight
-            .variant
+            .variant()
             .map(|variant| flags(kind, &variant))
             .unwrap_or_default()
             .into_iter()
             .map(|key| tr(cx, key).to_owned())
             .collect::<Vec<_>>();
-        if kind == Feature::EndCity
-            && insight
-                .pieces
-                .iter()
-                .any(|piece| piece.name.contains("ship"))
-        {
+        if kind == Feature::EndCity && insight.pieces().any(|piece| piece.name.contains("ship")) {
             lines.push(tr(cx, "seed-map.details.ship").into());
         }
-        if let Some(eyes) = insight.pieces.iter().find_map(|piece| piece.eyes) {
+        if let Some(eyes) = insight.pieces().find_map(|piece| piece.eyes) {
             lines.push(count("seed-map.details.eyes", usize::from(eyes), cx));
         }
-        lines.push(count("seed-map.details.pieces", insight.pieces.len(), cx));
+        lines.push(count("seed-map.details.pieces", insight.pieces().len(), cx));
         lines.push(count(
             "seed-map.details.containers",
-            insight.containers.len(),
+            insight.containers().len(),
             cx,
         ));
         v_flex()
@@ -330,18 +324,18 @@ impl Inspector {
     }
 
     fn technical(&self, insight: &Insight) -> String {
-        let pieces = insight.pieces.iter().map(|piece| {
+        let pieces = insight.pieces().map(|piece| {
             serde_json::json!({
                 "id": piece.id,
                 "engineName": piece.name,
-                "identifier": labels::piece_id(&piece.name, insight.variant.as_ref()),
+                "identifier": labels::piece_id(&piece.name, insight.variant().as_ref()),
             })
         });
         let value = serde_json::json!({
             "kind": format!("{:?}", self.marker.kind),
-            "variant": insight.variant,
+            "variant": insight.variant(),
             "pieces": pieces.collect::<Vec<_>>(),
-            "containers": insight.containers,
+            "containers": insight.containers().collect::<Vec<_>>(),
         });
         serde_json::to_string_pretty(&value).unwrap_or_default()
     }

@@ -15,7 +15,22 @@ use axlauncher_ui::{App, AppContext, Context, Window};
 pub(super) const MARKER_COLORS: [u32; 6] =
     [0x22C55E, 0x3B82F6, 0xEAB308, 0xEF4444, 0xA855F7, 0xF97316];
 
+use axlauncher_ui::{ClipboardItem, NotificationType, WindowExt, quiet_toast};
 impl Lab {
+    /// Copies `/tp` to the block; without a known height the player keeps their own Y.
+    pub(super) fn copy_teleport(
+        &self,
+        [x, z]: [i32; 2],
+        y: Option<i32>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let y = y.map_or_else(|| "~".to_owned(), |y| y.to_string());
+        cx.write_to_clipboard(ClipboardItem::new_string(format!("/tp @s {x} {y} {z}")));
+        let message = crate::i18n::tr(cx, "seed-map.teleport-copied");
+        window.push_notification(quiet_toast(NotificationType::Success, message, cx), cx);
+    }
+
     pub(super) fn seed_text(&self, cx: &App) -> String {
         self.seed.read(cx).value().trim().to_owned()
     }

@@ -79,7 +79,6 @@ impl Lab {
         let level = self.camera.level();
         let visible = self
             .tiles
-            .cache
             .iter()
             .filter(|(key, _)| key.scale == level && !key.preview)
             .filter(|(key, _)| self.on_screen(**key))
@@ -129,7 +128,6 @@ impl Lab {
         self.sharp.pending.remove(&(key, factor, source));
         let current = self
             .tiles
-            .cache
             .get(&key)
             .map(|tile| Arc::as_ptr(&tile.image) as usize);
         if current != Some(source) {
@@ -147,5 +145,5 @@ impl Lab {
     }
 }
 #[cfg(test)]
-#[path = "../../../../../tests/frontend/app/src/panel/lab/sharp.rs"]
+#[path = "../../../../../../tests/frontend/app/src/panel/lab/canvas/sharp.rs"]
 mod tests;

@@ -17,10 +17,10 @@ const LOOT_SEED_ESTIMATED: &str = "loot_seed_estimated";
 pub struct Insight {
     pub supported: bool,
     pub truncated: bool,
-    pub variant: Option<Variant>,
+    variant: Option<Variant>,
     pub capabilities: Capabilities,
-    pub pieces: Vec<PieceInfo>,
-    pub containers: Vec<Container>,
+    pieces: Vec<PieceInfo>,
+    containers: Vec<Container>,
     pub limits: Vec<String>,
 }
 
@@ -167,6 +167,18 @@ impl Insight {
             containers,
             limits,
         }
+    }
+
+    pub fn containers(&self) -> impl ExactSizeIterator<Item = &Container> {
+        self.containers.iter()
+    }
+
+    pub fn pieces(&self) -> impl ExactSizeIterator<Item = &PieceInfo> {
+        self.pieces.iter()
+    }
+
+    pub fn variant(&self) -> Option<Variant> {
+        self.variant
     }
 
     pub fn has_limit(&self, limit: &str) -> bool {

@@ -3,14 +3,14 @@
 
 //! The configuration card: edition, version, seed tools, dimension, coordinates and depth.
 
-use super::{Lab, view::dimension_label};
+use super::{Lab, pickers::dimension_label};
 use crate::i18n::tr;
 use axlauncher_core::desktop::seed_map::Dimension;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, AnyElement, App, Context, DesignIcon, Div, IconName, IntoElement, Label,
-    SurfaceLevels, Window, compact_select, div, h_flex, primary_button, px, relative,
-    secondary_button, square_icon_button, text_input, v_flex,
+    SurfaceLevels, compact_select, div, h_flex, primary_button, px, relative, secondary_button,
+    square_icon_button, text_input, v_flex,
 };
 
 /// The original grid splits the first row 0.8 : 0.45 : 1.75.
@@ -180,21 +180,6 @@ impl Lab {
             })
             .child(dimension_label(dimension, cx))
             .into_any_element()
-    }
-
-    pub(super) fn select_dimension(
-        &mut self,
-        dimension: Dimension,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) {
-        if dimension == self.dimension {
-            return;
-        }
-        self.link_dimension(self.dimension, dimension);
-        self.sync_center(window, cx);
-        self.dimension = dimension;
-        self.generate(cx);
     }
 
     fn coordinate_row(&self, cx: &Context<'_, Self>) -> AnyElement {

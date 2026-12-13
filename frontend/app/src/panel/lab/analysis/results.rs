@@ -8,10 +8,27 @@ use crate::i18n::{language, tr};
 use crate::panel::lab::ores::label_key;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    AnyElement, App, Context, IntoElement, Label, SurfaceLevels, h_flex, secondary_button, v_flex,
+    ActiveTheme, AnyElement, App, Context, IntoElement, Label, SurfaceLevels, h_flex,
+    secondary_button, v_flex,
 };
 
-use super::view::{note, small};
+pub(super) fn note(text: impl Into<String>, cx: &App) -> AnyElement {
+    let text = text.into();
+    Label::new(text.clone())
+        .id(format!("area-note-{text}"))
+        .text_sm()
+        .text_color(cx.theme().muted_foreground)
+        .into_any_element()
+}
+
+pub(super) fn small(text: impl Into<String>, cx: &App) -> AnyElement {
+    let text = text.into();
+    Label::new(text.clone())
+        .id(format!("area-small-{text}"))
+        .text_xs()
+        .text_color(cx.theme().muted_foreground)
+        .into_any_element()
+}
 
 fn table_row(
     id: usize,
@@ -59,6 +76,16 @@ fn item_text(
 }
 
 impl AreaPanel {
+    /// The scan notice for results that are still growing or were cut short.
+    fn state_note(&self, cx: &App) -> Option<AnyElement> {
+        let key = match self.status {
+            Status::Running => "seed-map.area.scanning",
+            Status::Canceled | Status::Failed => "seed-map.area.incomplete",
+            _ => return None,
+        };
+        Some(note(tr(cx, key), cx))
+    }
+
     pub(super) fn ore_results(&self, tally: &OreTally, cx: &App) -> Vec<AnyElement> {
         let [low, high] = tally.range;
         let mut parts = vec![
@@ -180,9 +207,9 @@ impl AreaPanel {
                 h_flex().child(
                     secondary_button(("area-locate", index), false, cx)
                         .label(tr(cx, "seed-map.area.locate"))
-                        .on_click(
-                            cx.listener(move |this, _, window, cx| this.locate(at, window, cx)),
-                        ),
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.emit(super::AnalysisAction::Locate(at))
+                        })),
                 ),
             )
             .into_any_element()

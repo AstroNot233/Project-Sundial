@@ -64,11 +64,11 @@ pub struct World {
     version: i32,
     dimension: Dimension,
     pub elevation: i32,
-    pub terrain: bool,
-    pub contours: bool,
-    pub layers: Layers,
+    terrain: bool,
+    contours: bool,
+    layers: Layers,
     /// Java "Large Biomes" world type, available from 1.3.
-    pub large_biomes: bool,
+    large_biomes: bool,
 }
 
 /// Large Biomes exists from Java 1.3.
@@ -152,6 +152,37 @@ impl World {
 
     pub fn supports_large_biomes(version: &str) -> bool {
         version_code(version).is_some_and(|code| code >= LARGE_BIOMES_MIN_CODE)
+    }
+
+    pub fn with_terrain(self, terrain: bool, contours: bool) -> Self {
+        Self {
+            terrain,
+            contours: terrain && contours,
+            ..self
+        }
+    }
+
+    pub fn with_large_biomes(self, large_biomes: bool) -> Self {
+        Self {
+            large_biomes,
+            ..self
+        }
+    }
+
+    pub fn with_layers(self, layers: Layers) -> Self {
+        Self { layers, ..self }
+    }
+
+    pub fn same_map(self, other: Self) -> bool {
+        self.with_layers(other.layers) == other
+    }
+
+    fn spawn_query(self) -> Self {
+        Self {
+            dimension: Dimension::Overworld,
+            layers: Layers(Feature::Spawn as u32),
+            ..self
+        }
     }
 
     fn flags(self) -> i32 {
@@ -249,10 +280,9 @@ impl Renderer {
     pub async fn spawn(
         &self,
         root: &DataRoot,
-        mut world: World,
+        world: World,
     ) -> Result<Option<[i32; 2]>, InvalidSlice> {
-        world.dimension = Dimension::Overworld;
-        world.layers = Layers(Feature::Spawn as u32);
+        let world = world.spawn_query();
         let span = Feature::Spawn.max_scale() * TILE_SIZE;
         let region = Region {
             x: -span / 2,

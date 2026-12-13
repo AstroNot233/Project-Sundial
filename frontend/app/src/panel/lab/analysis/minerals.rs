@@ -136,31 +136,33 @@ async fn scan(root: DataRoot, world: World, unit: Unit, [low, high]: [i32; 2]) -
     Ok((hits, truncated))
 }
 
-async fn run(run: Run, view: WeakEntity<AreaPanel>, cx: &mut AsyncApp) {
-    let Run {
-        root,
-        world,
-        range,
-        generation,
-        units,
-    } = run;
-    for unit in units {
-        let (ore, chunks) = (unit.ore, unit.chunks.len());
-        let scanned = cx
-            .background_spawn(scan(root.clone(), world, unit, range))
-            .await;
-        let keep = view.update(cx, |panel, cx| {
-            panel.counted(generation, ore, chunks, scanned, cx)
-        });
-        if !keep.unwrap_or(false) {
+impl AreaPanel {
+    async fn run_minerals(run: Run, view: WeakEntity<AreaPanel>, cx: &mut AsyncApp) {
+        let Run {
+            root,
+            world,
+            range,
+            generation,
+            units,
+        } = run;
+        let mut units = units.into_iter();
+        let mut active = true;
+        let id = generation;
+        while active && let Some(unit) = units.next() {
+            let (ore, chunks) = (unit.ore, unit.chunks.len());
+            let scanned = cx
+                .background_spawn(scan(root.clone(), world, unit, range))
+                .await;
+            let keep = view.update(cx, |panel, cx| panel.counted(id, ore, chunks, scanned, cx));
+            active = keep.unwrap_or(false);
+        }
+        if !active {
             return;
         }
+        let finish = view.update(cx, |panel, cx| panel.finish(generation, cx));
+        finish.unwrap_or_else(|error| tracing::debug!(%error, "Area analysis closed"));
     }
-    let finish = view.update(cx, |panel, cx| panel.finish(generation, cx));
-    finish.unwrap_or_else(|error| tracing::debug!(%error, "Area analysis closed"));
-}
 
-impl AreaPanel {
     pub(super) fn count_minerals(&mut self, cx: &mut Context<'_, Self>) {
         let Some(range) = self.range(cx) else {
             return;
@@ -183,7 +185,7 @@ impl AreaPanel {
             generation,
             units,
         };
-        cx.spawn(async move |view, cx| run(job, view, cx).await)
+        cx.spawn(async move |view, cx| Self::run_minerals(job, view, cx).await)
             .detach();
         cx.notify();
     }
