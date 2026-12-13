@@ -3,11 +3,14 @@
 
 //! The configuration card's edition, version and depth pickers.
 
-use super::{EDITIONS, ELEVATIONS, Lab, features};
+use super::{Lab, features};
 use crate::i18n::tr;
+use crate::picker::{OptionLabel, Picker};
 use axlauncher_core::desktop::seed_map::{Dimension, InvalidSlice, WORLD_LIMIT, World, versions};
 use axlauncher_ui::prelude::*;
-use axlauncher_ui::{App, Context, Entity, IndexPath, InputEvent, InputState, SelectState, Window};
+use axlauncher_ui::{
+    App, Context, Entity, IndexPath, InputEvent, InputState, SelectEvent, SelectState, Window,
+};
 
 pub(super) fn dimension_label(dimension: Dimension, cx: &App) -> &'static str {
     match dimension {
@@ -17,14 +20,33 @@ pub(super) fn dimension_label(dimension: Dimension, cx: &App) -> &'static str {
     }
 }
 
-/// Labels the three fixed map depths like the original picker.
-pub(super) fn depth_label(elevation: i32, cx: &App) -> String {
-    let key = match elevation {
-        16 => "seed-map.elevation.shallow-underground",
-        -32 => "seed-map.elevation.deep-underground",
-        _ => "seed-map.elevation.surface",
-    };
-    format!("{} (Y={elevation})", tr(cx, key))
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Edition {
+    Java,
+    LargeBiomes,
+}
+
+const SURFACE_Y: i32 = 128;
+
+fn edition_options(cx: &App) -> Vec<OptionLabel<Edition>> {
+    [
+        (Edition::Java, "seed-map.edition.java"),
+        (Edition::LargeBiomes, "seed-map.edition.java-large-biomes"),
+    ]
+    .into_iter()
+    .map(|(edition, key)| OptionLabel::new(edition, tr(cx, key)))
+    .collect()
+}
+
+fn depth_options(cx: &App) -> Vec<OptionLabel<i32>> {
+    [
+        (SURFACE_Y, "seed-map.elevation.surface"),
+        (16, "seed-map.elevation.shallow-underground"),
+        (-32, "seed-map.elevation.deep-underground"),
+    ]
+    .into_iter()
+    .map(|(y, key)| OptionLabel::new(y, format!("{} (Y={y})", tr(cx, key))))
+    .collect()
 }
 
 impl Lab {
@@ -91,9 +113,13 @@ impl Lab {
             .selected_value()
             .ok_or(InvalidSlice::Version)?;
         let elevation = if self.dimension == Dimension::Overworld {
-            self.elevation
+            self.depth
+                .read(cx)
+                .selected_value()
+                .copied()
+                .unwrap_or(SURFACE_Y)
         } else {
-            ELEVATIONS[0]
+            SURFACE_Y
         };
         let world = World::new(
             &self.seed.read(cx).value(),
@@ -109,11 +135,7 @@ impl Lab {
 
     /// Whether the edition picker selects Large Biomes.
     pub(super) fn large_biomes(&self, cx: &App) -> bool {
-        let large = crate::i18n::tr(cx, EDITIONS[1]);
-        self.edition
-            .read(cx)
-            .selected_value()
-            .is_some_and(|label| label == large)
+        self.edition.read(cx).selected_value() == Some(&Edition::LargeBiomes)
     }
 
     pub(super) fn version_picker(
@@ -130,49 +152,42 @@ impl Lab {
         version
     }
 
-    pub(super) fn depth_picker(
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) -> Entity<SelectState<Vec<String>>> {
-        let depth = cx.new(|cx| {
-            let labels = ELEVATIONS.map(|y| depth_label(y, cx)).to_vec();
-            SelectState::new(labels, Some(IndexPath::default()), window, cx)
-        });
-        cx.subscribe(&depth, Self::depth_event).detach();
+    pub(super) fn depth_picker(window: &mut Window, cx: &mut Context<'_, Self>) -> Picker<i32> {
+        let depth = cx
+            .new(|cx| SelectState::new(depth_options(cx), Some(IndexPath::default()), window, cx));
+        cx.subscribe(&depth, Self::configuration_confirmed).detach();
         depth
     }
 
     pub(super) fn edition_picker(
         window: &mut Window,
         cx: &mut Context<'_, Self>,
-    ) -> Entity<SelectState<Vec<String>>> {
+    ) -> Picker<Edition> {
         let edition = cx.new(|cx| {
-            let labels = EDITIONS
-                .map(|key| crate::i18n::tr(cx, key).to_owned())
-                .to_vec();
-            SelectState::new(labels, Some(IndexPath::default()), window, cx)
+            SelectState::new(edition_options(cx), Some(IndexPath::default()), window, cx)
         });
-        cx.subscribe(
-            &edition,
-            |this, _, _: &axlauncher_ui::SelectEvent<Vec<String>>, cx| this.generate(cx),
-        )
-        .detach();
+        cx.subscribe(&edition, Self::configuration_confirmed)
+            .detach();
         edition
     }
 
-    pub(super) fn depth_event(
+    fn configuration_confirmed<T: Clone + PartialEq + 'static>(
         &mut self,
-        depth: Entity<SelectState<Vec<String>>>,
-        _: &axlauncher_ui::SelectEvent<Vec<String>>,
+        _: Picker<T>,
+        event: &SelectEvent<Vec<OptionLabel<T>>>,
         cx: &mut Context<'_, Self>,
     ) {
-        let chosen = depth.read(cx).selected_value().cloned();
-        let picked = ELEVATIONS
-            .into_iter()
-            .find(|&y| chosen.as_deref() == Some(depth_label(y, cx).as_str()));
-        if let Some(elevation) = picked {
-            self.elevation = elevation;
+        if matches!(event, SelectEvent::Confirm(Some(_))) {
             self.generate(cx);
         }
+    }
+
+    pub(super) fn refresh_configuration_labels(&self, window: &mut Window, cx: &mut App) {
+        self.edition.update(cx, |picker, cx| {
+            picker.set_items(edition_options(cx), window, cx);
+        });
+        self.depth.update(cx, |picker, cx| {
+            picker.set_items(depth_options(cx), window, cx);
+        });
     }
 }

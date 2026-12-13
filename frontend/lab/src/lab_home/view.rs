@@ -165,8 +165,8 @@ impl LabHome {
     }
 
     fn empty(&self, cx: &Context<'_, Self>) -> AnyElement {
-        let no_favorites =
-            Self::selected(&self.favorite_filter, cx) == 1 && self.favorites.is_empty();
+        let no_favorites = self.favorite_filter(cx) == super::FavoriteFilter::Favorite
+            && self.favorites.is_empty();
         let key = if no_favorites {
             "lab.no-favorites"
         } else {

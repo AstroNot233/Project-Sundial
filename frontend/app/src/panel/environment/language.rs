@@ -137,6 +137,8 @@ impl RootView {
         });
         self.discover
             .update(cx, |view, cx| view.refresh_kind_picker(window, cx));
+        self.lab
+            .update(cx, |lab, cx| lab.refresh_language(window, cx));
     }
 
     fn sync_language_picker(&self, selected: LauncherLanguage, window: &mut Window, cx: &mut App) {

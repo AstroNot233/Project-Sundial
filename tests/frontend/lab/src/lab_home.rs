@@ -17,13 +17,33 @@ fn lab_uses_the_shell_locale_and_returns_to_the_tool_picker() -> gpui::Result<()
             cx.new(|cx| LabHome::new(window, cx))
         })
     })?;
-    app.update(|cx| {
-        assert_eq!(tr(cx, Tool::SeedMap.title_key()), "Seed map");
-        set_interface_locale("zh-CN", cx);
-        assert_eq!(tr(cx, Tool::SeedMap.title_key()), "种子地图");
-    });
-
     let mut window = VisualTestContext::from_window(handle, &app);
+    window.update(|window, cx| {
+        assert_eq!(tr(cx, Tool::SeedMap.title_key()), "Seed map");
+        let (category, favorite_filter) = {
+            let lab = home.read(cx);
+            (lab.category.clone(), lab.favorite_filter.clone())
+        };
+        category.update(cx, |picker, cx| {
+            picker.set_selected_value(&Some(Category::World), window, cx);
+        });
+        favorite_filter.update(cx, |picker, cx| {
+            picker.set_selected_value(&FavoriteFilter::NotFavorite, window, cx);
+        });
+        set_interface_locale("zh-CN", cx);
+        home.update(cx, |lab, cx| lab.refresh_language(window, cx));
+        assert_eq!(tr(cx, Tool::SeedMap.title_key()), "种子地图");
+        assert_eq!(
+            category.read(cx).selected_value(),
+            Some(&Some(Category::World))
+        );
+        assert_eq!(
+            favorite_filter.read(cx).selected_value(),
+            Some(&FavoriteFilter::NotFavorite)
+        );
+    });
+    assert_picker_title(&mut window, "lab-category", "世界");
+    assert_picker_title(&mut window, "lab-favorites", "未收藏");
     click(&mut window, ("lab-enter", Tool::SeedMap as usize));
     app.read(|cx| assert_eq!(home.read(cx).tool, Some(Tool::SeedMap)));
     click(&mut window, "lab-back");
@@ -56,5 +76,18 @@ fn click(window: &mut VisualTestContext, id: impl Into<ElementId>) {
         button: MouseButton::Left,
         click_count: 1,
         ..Default::default()
+    });
+}
+
+fn assert_picker_title(window: &mut VisualTestContext, id: &'static str, title: &str) {
+    window.run_until_parked();
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let id = ElementId::from(id);
+        assert!(
+            accessibility_snapshots(window)
+                .iter()
+                .any(|node| { node.path().last() == Some(&id) && node.value() == Some(title) })
+        );
     });
 }

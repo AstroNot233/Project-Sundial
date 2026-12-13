@@ -7,6 +7,7 @@ mod view;
 
 use super::lab::Lab;
 use crate::i18n::tr;
+use crate::picker::{OptionLabel, Picker};
 use axlauncher_core::desktop::data::DataRoot;
 use axlauncher_ui::{
     App, AppContext, Context, Entity, IndexPath, InputEvent, InputState, RenderImage, SelectEvent,
@@ -40,11 +41,13 @@ const CATEGORIES: [Option<Category>; 4] = [
     Some(Category::Maintenance),
     Some(Category::World),
 ];
-const FAVORITE_FILTERS: [&str; 3] = [
-    "lab.favorite-filter.all",
-    "lab.favorite-filter.favorite",
-    "lab.favorite-filter.unfavorite",
-];
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum FavoriteFilter {
+    #[default]
+    All,
+    Favorite,
+    NotFavorite,
+}
 
 impl Tool {
     fn title_key(self) -> &'static str {
@@ -80,23 +83,40 @@ pub struct LabHome {
     seed_map: Entity<Lab>,
     root: Option<DataRoot>,
     search: Entity<InputState>,
-    category: Entity<SelectState<Vec<String>>>,
-    favorite_filter: Entity<SelectState<Vec<String>>>,
+    category: Picker<Option<Category>>,
+    favorite_filter: Picker<FavoriteFilter>,
     favorites: BTreeSet<Tool>,
     cover: Option<Arc<RenderImage>>,
 }
 
-fn picker(
-    keys: &[&'static str],
+fn category_options(cx: &App) -> Vec<OptionLabel<Option<Category>>> {
+    CATEGORIES
+        .into_iter()
+        .map(|category| OptionLabel::new(category, tr(cx, category_key(category))))
+        .collect()
+}
+
+fn favorite_options(cx: &App) -> Vec<OptionLabel<FavoriteFilter>> {
+    [
+        (FavoriteFilter::All, "lab.favorite-filter.all"),
+        (FavoriteFilter::Favorite, "lab.favorite-filter.favorite"),
+        (
+            FavoriteFilter::NotFavorite,
+            "lab.favorite-filter.unfavorite",
+        ),
+    ]
+    .into_iter()
+    .map(|(filter, key)| OptionLabel::new(filter, tr(cx, key)))
+    .collect()
+}
+
+fn picker<T: Clone + PartialEq + 'static>(
+    options: Vec<OptionLabel<T>>,
     window: &mut Window,
     cx: &mut Context<'_, LabHome>,
-) -> Entity<SelectState<Vec<String>>> {
-    let labels = keys
-        .iter()
-        .map(|key| tr(cx, key).to_owned())
-        .collect::<Vec<_>>();
-    let state = cx.new(|cx| SelectState::new(labels, Some(IndexPath::default()), window, cx));
-    cx.subscribe(&state, |_, _, _: &SelectEvent<Vec<String>>, cx| cx.notify())
+) -> Picker<T> {
+    let state = cx.new(|cx| SelectState::new(options, Some(IndexPath::default()), window, cx));
+    cx.subscribe(&state, |_, _, _: &SelectEvent<_>, cx| cx.notify())
         .detach();
     state
 }
@@ -116,17 +136,29 @@ impl LabHome {
     pub fn new(window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr(cx, "lab.search")));
         cx.subscribe(&search, Self::search_event).detach();
-        let category_keys = CATEGORIES.map(category_key);
         Self {
             tool: None,
             seed_map: cx.new(|cx| Lab::new(window, cx)),
             root: None,
             search,
-            category: picker(&category_keys, window, cx),
-            favorite_filter: picker(&FAVORITE_FILTERS, window, cx),
+            category: picker(category_options(cx), window, cx),
+            favorite_filter: picker(favorite_options(cx), window, cx),
             favorites: BTreeSet::new(),
             cover: cover(),
         }
+    }
+
+    /// The retained Lab views use the shell's newly selected language.
+    pub fn refresh_language(&self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        self.category.update(cx, |picker, cx| {
+            picker.set_items(category_options(cx), window, cx);
+        });
+        self.favorite_filter.update(cx, |picker, cx| {
+            picker.set_items(favorite_options(cx), window, cx);
+        });
+        self.seed_map
+            .update(cx, |lab, cx| lab.refresh_language(window, cx));
+        cx.notify();
     }
 
     fn search_event(
@@ -171,28 +203,26 @@ impl LabHome {
         cx.notify();
     }
 
-    fn selected(state: &Entity<SelectState<Vec<String>>>, cx: &App) -> usize {
-        state
+    fn favorite_filter(&self, cx: &App) -> FavoriteFilter {
+        self.favorite_filter
             .read(cx)
-            .selected_index(cx)
-            .map_or(0, |index| index.row)
+            .selected_value()
+            .copied()
+            .unwrap_or_default()
     }
 
     /// Tools matching the search and both filters, favorites first.
     fn visible(&self, cx: &App) -> Vec<Tool> {
         let query = self.search.read(cx).value().trim().to_lowercase();
-        let category = CATEGORIES
-            .get(Self::selected(&self.category, cx))
-            .copied()
-            .flatten();
-        let favorite_filter = Self::selected(&self.favorite_filter, cx);
+        let category = self.category.read(cx).selected_value().copied().flatten();
+        let favorite_filter = self.favorite_filter(cx);
         let mut tools = TOOLS
             .into_iter()
             .filter(|tool| category.is_none_or(|category| tool.category() == category))
             .filter(|tool| match favorite_filter {
-                1 => self.favorites.contains(tool),
-                2 => !self.favorites.contains(tool),
-                _ => true,
+                FavoriteFilter::Favorite => self.favorites.contains(tool),
+                FavoriteFilter::NotFavorite => !self.favorites.contains(tool),
+                FavoriteFilter::All => true,
             })
             .filter(|tool| {
                 let text = format!(

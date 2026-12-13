@@ -6,6 +6,7 @@
 use super::{Inspector, Tab, labels};
 use crate::i18n::tr;
 use crate::lab::items::Items;
+use crate::picker::{OptionLabel, Picker};
 use axlauncher_core::desktop::data::DataRoot;
 use axlauncher_core::desktop::seed_map::structure::{
     Container,
@@ -13,7 +14,7 @@ use axlauncher_core::desktop::seed_map::structure::{
 };
 use axlauncher_core::desktop::seed_map::{Marker, Renderer, World};
 use axlauncher_ui::{
-    App, AppContext, ClipboardItem, Context, Entity, IndexPath, SelectEvent, SelectState, Window,
+    App, AppContext, ClipboardItem, Context, IndexPath, SelectEvent, SelectState, Window,
 };
 use std::{collections::HashMap, sync::Arc};
 
@@ -28,7 +29,7 @@ const CACHE_LIMIT: usize = 32;
 /// The loot tab's container choice, cache and shown result.
 #[derive(Default)]
 pub(super) struct LootPanel {
-    select: Option<Entity<SelectState<Vec<String>>>>,
+    select: Option<Picker<Option<u32>>>,
     cache: HashMap<u32, Loot>,
     shown: Option<Shown>,
     pub busy: bool,
@@ -85,18 +86,6 @@ async fn fetch(request: Request) -> Result<Vec<(u32, Loot)>, String> {
     Ok(results)
 }
 
-fn select_row(
-    select: &Entity<SelectState<Vec<String>>>,
-    row: usize,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let index = Some(IndexPath::default().row(row));
-    select.update(cx, |select, cx| {
-        select.set_selected_index(index, window, cx)
-    });
-}
-
 fn combine(results: &[(u32, Loot)]) -> Shown {
     let mut loot = Loot::default();
     let mut items = Vec::new();
@@ -135,18 +124,33 @@ impl Inspector {
             .replace("{z}", &container.z.to_string())
     }
 
-    /// Builds the container picker once the details have arrived.
+    fn container_options(&self, cx: &App) -> Vec<OptionLabel<Option<u32>>> {
+        std::iter::once(OptionLabel::new(
+            None,
+            tr(cx, "seed-map.details.all-containers"),
+        ))
+        .chain(self.containers().map(|container| {
+            OptionLabel::new(Some(container.id), self.container_label(container, cx))
+        }))
+        .collect()
+    }
+
+    pub(in crate::lab) fn refresh_loot_labels(&self, window: &mut Window, cx: &mut App) {
+        let Some(select) = &self.loot.select else {
+            return;
+        };
+        let options = self.container_options(cx);
+        select.update(cx, |picker, cx| picker.set_items(options, window, cx));
+    }
+
+    /// The container picker is available once structure details arrive.
     pub(super) fn sync_loot_select(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         if self.loot.select.is_some() || self.containers().next().is_none() {
             return;
         }
-        let mut labels = vec![tr(cx, "seed-map.details.all-containers").to_owned()];
-        labels.extend(
-            self.containers()
-                .map(|container| self.container_label(container, cx)),
-        );
-        let select = cx.new(|cx| SelectState::new(labels, Some(IndexPath::default()), window, cx));
-        cx.subscribe(&select, |this, _, _: &SelectEvent<Vec<String>>, cx| {
+        let options = self.container_options(cx);
+        let select = cx.new(|cx| SelectState::new(options, Some(IndexPath::default()), window, cx));
+        cx.subscribe(&select, |this, _, _: &SelectEvent<_>, cx| {
             this.load_loot(cx)
         })
         .detach();
@@ -155,8 +159,17 @@ impl Inspector {
 
     /// `None` selects every container.
     fn chosen_container(&self, cx: &App) -> Option<Container> {
-        let row = self.loot.select.as_ref()?.read(cx).selected_index(cx)?.row;
-        self.containers().nth(row.checked_sub(1)?).cloned()
+        let id = self
+            .loot
+            .select
+            .as_ref()?
+            .read(cx)
+            .selected_value()
+            .copied()
+            .flatten()?;
+        self.containers()
+            .find(|container| container.id == id)
+            .cloned()
     }
 
     pub(super) fn open_container(
@@ -167,13 +180,16 @@ impl Inspector {
     ) {
         self.tab = Tab::Loot;
         self.sync_loot_select(window, cx);
-        let row = self
+        let Some(select) = &self.loot.select else {
+            return;
+        };
+        let chosen = self
             .containers()
-            .position(|c| c.id == id)
-            .map_or(0, |index| index + 1);
-        if let Some(select) = self.loot.select.clone() {
-            select_row(&select, row, window, cx);
-        }
+            .any(|container| container.id == id)
+            .then_some(id);
+        select.update(cx, |picker, cx| {
+            picker.set_selected_value(&chosen, window, cx)
+        });
         self.load_loot(cx);
     }
 

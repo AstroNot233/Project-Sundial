@@ -69,6 +69,7 @@ mod underground;
 #[path = "lab/controls/view.rs"]
 mod view;
 
+use crate::picker::Picker;
 use axlauncher_core::desktop::data::DataRoot;
 use axlauncher_core::desktop::seed_history::{SeedEntry, SeedHistory, SeedSource};
 use axlauncher_core::desktop::seed_map::{
@@ -79,6 +80,7 @@ use axlauncher_ui::{
     App, Context, Entity, FocusHandle, InputState, Pixels, Point, SelectState, Window,
 };
 use camera::Camera;
+use pickers::Edition;
 use tiles::Tiles;
 
 /// Map surface toggles that do not change the generated world.
@@ -93,15 +95,6 @@ struct Chrome {
     measuring: bool,
 }
 
-/// Java world types; the second is Large Biomes.
-const EDITIONS: [&str; 2] = [
-    "seed-map.edition.java",
-    "seed-map.edition.java-large-biomes",
-];
-
-/// Elevations offered by the depth picker, matching the original seed map.
-const ELEVATIONS: [i32; 3] = [128, 16, -32];
-
 pub(super) struct Lab {
     root: Option<DataRoot>,
     layers: Layers,
@@ -114,9 +107,8 @@ pub(super) struct Lab {
     seed: Entity<InputState>,
     coordinates: [Entity<InputState>; 2],
     version: Entity<SelectState<Vec<&'static str>>>,
-    edition: Entity<SelectState<Vec<String>>>,
-    depth: Entity<SelectState<Vec<String>>>,
-    elevation: i32,
+    edition: Picker<Edition>,
+    depth: Picker<i32>,
     dimension: Dimension,
     camera: Camera,
     world: Option<World>,
@@ -243,7 +235,6 @@ impl Lab {
             version: Self::version_picker(window, cx),
             edition: Self::edition_picker(window, cx),
             depth: Self::depth_picker(window, cx),
-            elevation: ELEVATIONS[0],
             dimension: Dimension::Overworld,
             camera: Camera::default(),
             world: None,
@@ -301,6 +292,17 @@ impl Lab {
         self.drag = None;
         self.pointer = None;
         self.zoom_target = None;
+    }
+
+    pub(super) fn refresh_language(&self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        self.refresh_configuration_labels(window, cx);
+        cx.notify();
+        let Some(inspector) = &self.details else {
+            return;
+        };
+        inspector.update(cx, |inspector, cx| {
+            inspector.refresh_loot_labels(window, cx)
+        });
     }
 
     fn hold_workers(&mut self) {

@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
-use axlauncher_ui::{Bounds, Modifiers, MouseButton, WindowOptions, kit, point, px, size};
+use axlauncher_ui::{
+    Bounds, ElementId, Modifiers, MouseButton, Palette, WindowOptions, accessibility_snapshots,
+    kit, point, px, set_interface_locale, size,
+};
 use gpui::{TestAppContext, VisualTestContext};
 
 #[test]
@@ -138,4 +141,66 @@ fn original_artwork_decodes_for_each_layer_and_end_city_variant() {
             .unwrap()
     };
     assert_ne!(city(true).as_bytes(0), city(false).as_bytes(0));
+}
+
+#[test]
+fn changing_language_keeps_large_biomes_and_depth_selectable() -> gpui::Result<()> {
+    let app = TestAppContext::single();
+    let (handle, panel) = app.update(|cx| {
+        kit::init(cx);
+        Palette::Dark.install(cx);
+        set_interface_locale("en-US", cx);
+        kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| Lab::new(window, cx))
+        })
+    })?;
+    let mut window = VisualTestContext::from_window(handle, &app);
+    choose_next(&mut window, "map-edition", "Java Edition");
+    choose_next(&mut window, "map-depth", "Surface (Y=128)");
+    let english_world = app.read(|cx| {
+        let lab = panel.read(cx);
+        let world = lab.request(cx).unwrap().0;
+        assert_ne!(world, world.with_large_biomes(false));
+        assert_eq!(world.elevation, 16);
+        world
+    });
+
+    window.update(|window, cx| {
+        set_interface_locale("zh-CN", cx);
+        panel.update(cx, |lab, cx| lab.refresh_language(window, cx));
+    });
+    picker_position(&mut window, "map-edition", "Java 版：大型生物群系");
+    app.read(|cx| assert_eq!(panel.read(cx).request(cx).unwrap().0, english_world));
+    choose_next(&mut window, "map-depth", "浅层地下 (Y=16)");
+    picker_position(&mut window, "map-depth", "深层地下 (Y=-32)");
+    app.read(|cx| {
+        let world = panel.read(cx).request(cx).unwrap().0;
+        assert_eq!(world.elevation, -32);
+        assert_ne!(world, world.with_large_biomes(false));
+    });
+    app.update(|cx| set_interface_locale("en-US", cx));
+    app.quit();
+    Ok(())
+}
+
+fn picker_position(window: &mut VisualTestContext, id: &'static str, title: &str) -> Point<Pixels> {
+    window.run_until_parked();
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let id = ElementId::from(id);
+        let nodes = accessibility_snapshots(window);
+        let picker = nodes
+            .iter()
+            .find(|node| node.path().last() == Some(&id) && node.value().is_some())
+            .expect("visible seed map picker");
+        assert_eq!(picker.value(), Some(title));
+        picker.bounds().center()
+    })
+}
+
+fn choose_next(window: &mut VisualTestContext, id: &'static str, title: &str) {
+    let position = picker_position(window, id, title);
+    window.simulate_click(position, Modifiers::default());
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.simulate_keystrokes("down enter");
 }
