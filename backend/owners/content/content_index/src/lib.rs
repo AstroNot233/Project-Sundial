@@ -19,9 +19,9 @@ pub use hashing::{
     FullDigest, HashError, HashedFile, fingerprint_file, hash_file, hash_file_full, hash_reader,
 };
 pub use index::{
-    ContentIndex, Dependency, DependencyKind, Description, Freshen, IconFormat, IndexError,
-    IndexSession, InstalledMatch, Lookup, PreparedIcon, ProjectRecord, UpdateKey, UpdateRecord,
-    UpgradeVersions, VersionRecord,
+    CatalogMatch, ContentIndex, Dependency, DependencyKind, Description, Freshen, IconFormat,
+    IndexError, IndexSession, InstalledMatch, Lookup, PreparedIcon, ProjectRecord, ProviderMatches,
+    UpdateKey, UpdateRecord, UpgradeVersions, VersionRecord,
 };
 pub use refs::{ContentPath, InvalidContentPath, InvalidSha1, Sha1};
 pub use sync::{ScanFile, SyncPlan, plan};

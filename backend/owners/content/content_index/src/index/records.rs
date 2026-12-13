@@ -79,6 +79,20 @@ pub struct InstalledMatch {
     pub file_name: Option<String>,
 }
 
+/// One provider's cached catalog version for a file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CatalogMatch {
+    pub project: ProjectRef,
+    pub version: VersionRef,
+}
+
+/// Every provider's cached catalog version for one file.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProviderMatches {
+    pub modrinth: Option<CatalogMatch>,
+    pub curseforge: Option<CatalogMatch>,
+}
+
 /// Cached compatibility results for a game target, including older releases.
 #[derive(Default)]
 pub struct UpgradeVersions {
