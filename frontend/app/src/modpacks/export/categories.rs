@@ -8,11 +8,11 @@ use std::ops::Range;
 use axlauncher_core::desktop::modpacks::{ExportCategory, ModpackExportSnapshot};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    AnyElement, App, CheckboxState, Context, Div, NoteTone, WeakEntity, Window, cart_note,
-    cart_row, cart_row_name, cart_row_text, div, quiet_row_checkbox, rems, v_flex,
+    AnyElement, App, CheckboxState, Context, Div, NoteTone, Window, cart_note, cart_row,
+    cart_row_name, cart_row_text, div, quiet_row_checkbox, rems, v_flex,
 };
 
-use super::{ExportDialog, update};
+use super::ExportDialog;
 use crate::byte_size::byte_size;
 use crate::i18n::{interpolate, tr};
 
@@ -123,8 +123,6 @@ impl ExportDialog {
                 ("size", &byte_size(tally.total_bytes)),
             ],
         );
-        let view = cx.entity().downgrade();
-        let range = groups.clone();
         let check = quiet_row_checkbox(
             ("instance-export-group", row.index),
             row.label.clone(),
@@ -133,9 +131,9 @@ impl ExportDialog {
             window,
             cx,
         )
-        .on_change(move |state, _, _, cx| {
-            set_groups(&view, range.clone(), state == CheckboxState::Checked, cx);
-        });
+        .on_change(Self::checkbox_listener(cx, move |dialog, selected| {
+            dialog.draft.set_groups(groups.clone(), selected);
+        }));
         cart_row(("instance-export-group-row", row.index), row.index, cx)
             .items_center()
             .when(row.nested, |line| line.pl(ENTRY_INDENT))
@@ -159,12 +157,6 @@ impl ExportDialog {
         );
         div().child(cart_row_name(text, cx))
     }
-}
-
-fn set_groups(view: &WeakEntity<ExportDialog>, groups: Range<usize>, selected: bool, cx: &mut App) {
-    update(view, cx, |dialog, _| {
-        dialog.draft.set_groups(groups, selected)
-    });
 }
 
 /// One category, pack or world row of the first step.
@@ -207,7 +199,7 @@ fn category_ranges(snapshot: &ModpackExportSnapshot) -> Vec<Range<usize>> {
     ranges
 }
 
-fn empty_note(snapshot: &ModpackExportSnapshot, cx: &Context<'_, ExportDialog>) -> Option<Div> {
+fn empty_note(snapshot: &ModpackExportSnapshot, cx: &App) -> Option<Div> {
     snapshot.files.is_empty().then(|| {
         cart_note(
             tr(cx, "instance-export.no-files"),
@@ -218,7 +210,7 @@ fn empty_note(snapshot: &ModpackExportSnapshot, cx: &Context<'_, ExportDialog>) 
     })
 }
 
-fn protected_note(snapshot: &ModpackExportSnapshot, cx: &Context<'_, ExportDialog>) -> Option<Div> {
+fn protected_note(snapshot: &ModpackExportSnapshot, cx: &App) -> Option<Div> {
     (snapshot.protected > 0).then(|| {
         let text = interpolate(
             tr(cx, "instance-export.protected"),

@@ -6,14 +6,14 @@
 use axlauncher_core::desktop::modpacks::{ExportCandidate, ExportSources, ModpackExportSnapshot};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    ActiveTheme, AnyElement, App, Button, CheckboxState, Context, Div, Icon, IconName, ListRowKind,
-    NoteTone, TagKind, WeakEntity, Window, breadcrumb, breadcrumb_item, cart_note, cart_row,
-    cart_row_name, cart_row_text, compact_secondary_button, div, h_flex, list_icon_button,
-    quiet_checkbox, quiet_row_checkbox, search_input, tag, v_flex,
+    ActiveTheme, AnyElement, App, Button, Context, Div, Icon, IconName, ListRowKind, NoteTone,
+    TagKind, Window, breadcrumb, breadcrumb_item, cart_note, cart_row, cart_row_name,
+    cart_row_text, compact_secondary_button, div, h_flex, list_icon_button, quiet_checkbox,
+    quiet_row_checkbox, search_input, tag, v_flex,
 };
 
+use super::ExportDialog;
 use super::selection::{FolderEntry, files_below, folder_entries, join, search};
-use super::{ExportDialog, update};
 use crate::byte_size::byte_size;
 use crate::i18n::{interpolate, tr};
 use crate::modpacks::options_list::check_state;
@@ -46,7 +46,6 @@ impl ExportDialog {
     }
 
     fn files_toolbar(&self, window: &mut Window, cx: &mut Context<'_, Self>) -> Div {
-        let view = cx.entity().downgrade();
         let selected_only = quiet_checkbox(
             "instance-export-selected-only",
             tr(cx, "instance-export.selected-only"),
@@ -55,9 +54,9 @@ impl ExportDialog {
             window,
             cx,
         )
-        .on_change(move |state, _, _, cx| {
-            set_selected_only(&view, state == CheckboxState::Checked, cx);
-        });
+        .on_change(Self::checkbox_listener(cx, |dialog, selected| {
+            dialog.selected_only = selected;
+        }));
         let restore = compact_secondary_button(
             "instance-export-restore",
             !self.draft.has_manual_changes(),
@@ -66,7 +65,7 @@ impl ExportDialog {
         .label(tr(cx, "instance-export.restore"))
         .on_click(cx.listener(|dialog, _, _, cx| {
             dialog.draft.restore();
-            super::changed(cx);
+            Self::changed(cx);
         }));
         h_flex()
             .gap_3()
@@ -115,7 +114,7 @@ impl ExportDialog {
 
     pub(super) fn open_folder(&mut self, folder: String, cx: &mut Context<'_, Self>) {
         self.folder = folder;
-        super::changed(cx);
+        Self::changed(cx);
     }
 
     fn listing(
@@ -201,7 +200,6 @@ impl ExportDialog {
                 ("size", &byte_size(tally.total_bytes)),
             ],
         );
-        let view = cx.entity().downgrade();
         let folder = path.clone();
         let check = quiet_row_checkbox(
             ("instance-export-folder", index),
@@ -211,9 +209,9 @@ impl ExportDialog {
             window,
             cx,
         )
-        .on_change(move |state, _, _, cx| {
-            set_folder(&view, &folder, state == CheckboxState::Checked, cx);
-        });
+        .on_change(Self::checkbox_listener(cx, move |dialog, selected| {
+            dialog.set_folder(&folder, selected);
+        }));
         let label = interpolate(tr(cx, "instance-export.open-folder"), &[("name", name)]);
         let open = list_icon_button(
             ("instance-export-open", index),
@@ -264,7 +262,6 @@ impl ExportDialog {
         } else {
             byte_size(file.size)
         };
-        let view = cx.entity().downgrade();
         let path = file.path.clone();
         let check = quiet_row_checkbox(
             ("instance-export-file", index),
@@ -274,9 +271,9 @@ impl ExportDialog {
             window,
             cx,
         )
-        .on_change(move |state, _, _, cx| {
-            set_file(&view, &path, state == CheckboxState::Checked, cx);
-        });
+        .on_change(Self::checkbox_listener(cx, move |dialog, selected| {
+            dialog.set_file(&path, selected);
+        }));
         let title = source_tags(cart_row_name(name, cx), file.sources, index, cx);
         cart_row(("instance-export-file-row", index), index, cx)
             .items_center()
@@ -286,7 +283,7 @@ impl ExportDialog {
             .into_any_element()
     }
 
-    pub(super) fn set_file(&mut self, path: &str, selected: bool) {
+    fn set_file(&mut self, path: &str, selected: bool) {
         let super::Load::Ready(snapshot) = &self.load else {
             return;
         };
@@ -294,18 +291,6 @@ impl ExportDialog {
         let file = snapshot.files.iter().filter(|file| file.path == path);
         self.draft.set_files(file, selected);
     }
-}
-
-fn set_selected_only(view: &WeakEntity<ExportDialog>, selected_only: bool, cx: &mut App) {
-    update(view, cx, |dialog, _| dialog.selected_only = selected_only);
-}
-
-fn set_folder(view: &WeakEntity<ExportDialog>, folder: &str, selected: bool, cx: &mut App) {
-    update(view, cx, |dialog, _| dialog.set_folder(folder, selected));
-}
-
-fn set_file(view: &WeakEntity<ExportDialog>, path: &str, selected: bool, cx: &mut App) {
-    update(view, cx, |dialog, _| dialog.set_file(path, selected));
 }
 
 /// Marks a file the content index already identifies on a catalog.

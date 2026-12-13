@@ -41,9 +41,21 @@ impl DiagnosticDirectory {
         match self.directory(Path::new(text)) {
             Ok(child) => child.walk_into(&relative, depth + 1, tree),
             Err(_) => {
-                record_file(self, text, &relative, tree);
+                self.record_file(text, relative, tree);
                 Ok(())
             }
+        }
+    }
+
+    fn record_file(&self, name: &str, path: String, tree: &mut InstanceTree) {
+        let metadata = self.file(Path::new(name)).and_then(|file| file.metadata());
+        match metadata {
+            Ok(metadata) => tree.files.push(TreeFile {
+                path,
+                size: metadata.len(),
+                modified: metadata.modified().ok(),
+            }),
+            Err(_) => tree.skipped += 1,
         }
     }
 }
@@ -60,25 +72,6 @@ fn join_segment(prefix: &str, name: &str) -> String {
         name.to_owned()
     } else {
         format!("{prefix}/{name}")
-    }
-}
-
-fn record_file(
-    directory: &DiagnosticDirectory,
-    name: &str,
-    relative: &str,
-    tree: &mut InstanceTree,
-) {
-    let metadata = directory
-        .file(Path::new(name))
-        .and_then(|file| file.metadata());
-    match metadata {
-        Ok(metadata) => tree.files.push(TreeFile {
-            path: relative.to_owned(),
-            size: metadata.len(),
-            modified: metadata.modified().ok(),
-        }),
-        Err(_) => tree.skipped += 1,
     }
 }
 

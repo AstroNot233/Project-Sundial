@@ -13,7 +13,7 @@ use axlauncher_ui::{
     text_input, v_flex,
 };
 
-use super::{ExportDialog, update};
+use super::ExportDialog;
 use crate::i18n::{interpolate, tr};
 
 /// Separates the groups of the package form.
@@ -34,7 +34,11 @@ pub(super) struct PackageForm {
 }
 
 impl PackageForm {
-    pub(super) fn new(name: &str, window: &mut Window, cx: &mut Context<'_, ExportDialog>) -> Self {
+    pub(super) fn new<T: 'static>(
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<'_, T>,
+    ) -> Self {
         let name = cx.new(|cx| InputState::new(window, cx).default_value(name.to_owned()));
         let version = cx.new(|cx| InputState::new(window, cx).default_value("1.0.0"));
         let author = cx.new(|cx| InputState::new(window, cx));
@@ -156,29 +160,36 @@ impl ExportDialog {
         let trigger = cart_field_trigger("instance-export-format", current, None, false, cx);
         let view = cx.entity().downgrade();
         let field = quiet_dropdown(trigger, Anchor::TopLeft, false, move |menu, _, _| {
-            format_menu(menu, &labels, selected, &view)
+            Self::format_menu(menu, &labels, selected, &view)
         });
         cart_field(tr(cx, "instance-export.format"), field, cx)
     }
-}
 
-fn format_menu(
-    menu: QuietMenu,
-    labels: &[(ModpackExportFormat, String)],
-    selected: ModpackExportFormat,
-    view: &WeakEntity<ExportDialog>,
-) -> QuietMenu {
-    labels.iter().fold(menu, |menu, (format, label)| {
-        let view = view.clone();
-        let format = *format;
-        menu.item(
-            QuietMenuItem::new(label.clone())
-                .checked(format == selected)
-                .on_click(move |_, cx| {
-                    update(&view, cx, |dialog, _| dialog.package.format = format)
-                }),
-        )
-    })
+    fn format_menu(
+        menu: QuietMenu,
+        labels: &[(ModpackExportFormat, String)],
+        selected: ModpackExportFormat,
+        view: &WeakEntity<Self>,
+    ) -> QuietMenu {
+        labels.iter().fold(menu, |menu, (format, label)| {
+            let view = view.clone();
+            let format = *format;
+            menu.item(
+                QuietMenuItem::new(label.clone())
+                    .checked(format == selected)
+                    .on_click(move |_, cx| Self::select_format(&view, format, cx)),
+            )
+        })
+    }
+
+    fn select_format(view: &WeakEntity<Self>, format: ModpackExportFormat, cx: &mut App) {
+        if let Err(error) = view.update(cx, |dialog, cx| {
+            dialog.package.format = format;
+            Self::changed(cx);
+        }) {
+            tracing::debug!(%error, "export format selected after the dialog closed");
+        }
+    }
 }
 
 fn format_key(format: ModpackExportFormat) -> &'static str {

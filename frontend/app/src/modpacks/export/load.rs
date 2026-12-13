@@ -20,7 +20,7 @@ use axlauncher_ui::{
 };
 use tokio::sync::mpsc;
 
-use super::{ExportDialog, changed, selection::ExportDraft};
+use super::{ExportDialog, selection::ExportDraft};
 use crate::event_subscriptions::{LatestSubscription, subscribe_event, subscribe_latest};
 use crate::i18n::{interpolate, tr};
 
@@ -118,18 +118,17 @@ impl ExportDialog {
         }
         self.load = Load::Refreshing(None);
         self._loading = Some(cx.spawn(async move |view, cx| {
-            let terminal =
-                follow_refresh(&view, ticket, registration, terminals, samples, cx).await;
+            let terminal = Self::follow_refresh(&view, ticket, registration, terminals, samples, cx).await;
             view.update(cx, |dialog, cx| dialog.refresh_settled(terminal, cx))
                 .unwrap_or_else(|error| tracing::debug!(%error, "the export dialog closed during its content refresh"));
         }));
-        changed(cx);
+        Self::changed(cx);
     }
 
     fn refresh_sample(&mut self, sample: ContentRefreshEvent, cx: &mut Context<'_, Self>) {
         if let Load::Refreshing(progress) = &mut self.load {
             *progress = Some(sample);
-            changed(cx);
+            Self::changed(cx);
         }
     }
 
@@ -153,7 +152,7 @@ impl ExportDialog {
             view.update(cx, |dialog, cx| dialog.snapshot_read(result, cx))
                 .unwrap_or_else(|error| tracing::debug!(%error, "the export dialog closed before its snapshot arrived"));
         }));
-        changed(cx);
+        Self::changed(cx);
     }
 
     pub(super) fn snapshot_read(
@@ -169,7 +168,7 @@ impl ExportDialog {
             Err(error) => Load::Failed(error.to_string()),
         };
         self._loading = None;
-        changed(cx);
+        Self::changed(cx);
     }
 
     pub(super) fn loading_view(&self, cx: &mut Context<'_, Self>) -> AnyElement {
@@ -235,33 +234,33 @@ impl ExportDialog {
         };
         (label, state)
     }
-}
 
-/// Forwards refresh samples until the refresh's terminal arrives.
-async fn follow_refresh(
-    view: &WeakEntity<ExportDialog>,
-    ticket: RefreshTicket,
-    _registration: ScopedSubscription,
-    mut terminals: Terminals,
-    mut samples: LatestSubscription<EventView<ContentRefreshEvent>>,
-    cx: &mut AsyncApp,
-) -> Option<ContentRefreshTerminal> {
-    loop {
-        tokio::select! {
-            biased;
-            terminal = terminals.recv() => return terminal.map(|event| *event.payload()),
-            changed = samples.changed() => {
-                if !changed {
-                    return terminals.recv().await.map(|event| *event.payload());
-                }
-                let sample = samples
-                    .latest()
-                    .map(|event| *event.payload())
-                    .filter(|sample| sample.terminal == ticket.terminal);
-                if let Some(sample) = sample
-                    && view.update(cx, |dialog, cx| dialog.refresh_sample(sample, cx)).is_err()
-                {
-                    return None;
+    /// Forwards refresh samples until the refresh's terminal arrives.
+    async fn follow_refresh(
+        view: &WeakEntity<Self>,
+        ticket: RefreshTicket,
+        _registration: ScopedSubscription,
+        mut terminals: Terminals,
+        mut samples: LatestSubscription<EventView<ContentRefreshEvent>>,
+        cx: &mut AsyncApp,
+    ) -> Option<ContentRefreshTerminal> {
+        loop {
+            tokio::select! {
+                biased;
+                terminal = terminals.recv() => return terminal.map(|event| *event.payload()),
+                changed = samples.changed() => {
+                    if !changed {
+                        return terminals.recv().await.map(|event| *event.payload());
+                    }
+                    let sample = samples
+                        .latest()
+                        .map(|event| *event.payload())
+                        .filter(|sample| sample.terminal == ticket.terminal);
+                    if let Some(sample) = sample
+                        && view.update(cx, |dialog, cx| dialog.refresh_sample(sample, cx)).is_err()
+                    {
+                        return None;
+                    }
                 }
             }
         }

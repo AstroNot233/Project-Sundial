@@ -18,8 +18,8 @@ use axlauncher_core::desktop::{
 };
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    AnyElement, App, Button, Context, DialogFooter, Entity, InputState, Pixels, Task, WeakEntity,
-    Window, WindowExt, div, open_quiet_dialog, primary_button, px, secondary_button,
+    AnyElement, App, Button, CheckboxState, ClickEvent, Context, DialogFooter, Entity, InputState,
+    Pixels, Task, Window, WindowExt, div, open_quiet_dialog, primary_button, px, secondary_button,
 };
 
 use crate::i18n::{interpolate, tr};
@@ -255,7 +255,7 @@ impl ExportDialog {
             Step::Package => Step::Files,
             Step::Files | Step::Categories => Step::Categories,
         };
-        changed(cx);
+        Self::changed(cx);
     }
 
     fn go_forward(&mut self, cx: &mut Context<'_, Self>) {
@@ -266,7 +266,7 @@ impl ExportDialog {
             Step::Categories => Step::Files,
             Step::Files | Step::Package => Step::Package,
         };
-        changed(cx);
+        Self::changed(cx);
     }
 
     fn selected_paths(&self) -> Vec<String> {
@@ -293,25 +293,22 @@ impl ExportDialog {
         window.close_dialog(cx);
         submit(request, window, cx);
     }
-}
 
-/// Re-renders the dialog, which is drawn from outside this entity.
-fn changed(cx: &mut Context<'_, ExportDialog>) {
-    cx.notify();
-    cx.refresh_windows();
-}
+    /// Re-renders the dialog, which is drawn from outside this entity.
+    fn changed(cx: &mut Context<'_, Self>) {
+        cx.notify();
+        cx.refresh_windows();
+    }
 
-/// Applies a change from a control callback that outlives no dialog.
-fn update(
-    view: &WeakEntity<ExportDialog>,
-    cx: &mut App,
-    change: impl FnOnce(&mut ExportDialog, &mut Context<'_, ExportDialog>),
-) {
-    if let Err(error) = view.update(cx, |dialog, cx| {
-        change(dialog, cx);
-        changed(cx);
-    }) {
-        tracing::debug!(%error, "export dialog input arrived after it closed");
+    fn checkbox_listener(
+        cx: &Context<'_, Self>,
+        apply: impl Fn(&mut Self, bool) + 'static,
+    ) -> impl Fn(CheckboxState, &ClickEvent, &mut Window, &mut App) + 'static {
+        let listener = cx.listener(move |dialog, state: &CheckboxState, _, cx| {
+            apply(dialog, *state == CheckboxState::Checked);
+            Self::changed(cx);
+        });
+        move |state, _, window, cx| listener(&state, window, cx)
     }
 }
 

@@ -17,7 +17,9 @@ use axlauncher_core::desktop::modpacks::{
 use axlauncher_core::desktop::settings::LauncherLanguage;
 use axlauncher_state::profile::{self, Game};
 use axlauncher_storage::{DataDir, DataPath};
-use axlauncher_ui::{AnyWindowHandle, Palette, WindowOptions, accessibility_snapshots, kit};
+use axlauncher_ui::{
+    AnyWindowHandle, Modifiers, Palette, WindowOptions, accessibility_snapshots, kit,
+};
 use gpui::{TestAppContext, VisualTestContext};
 
 use super::*;
@@ -176,6 +178,11 @@ impl Fixture {
         window.update(|window, cx| window.draw(cx).clear(cx));
         window.update(|window, _| accessibility_snapshots(window))
     }
+
+    fn click(&self, control: &Snapshot) {
+        let mut window = VisualTestContext::from_window(self.window, &self.app);
+        window.simulate_click(control.bounds().center(), Modifiers::default());
+    }
 }
 
 impl Drop for Fixture {
@@ -255,7 +262,7 @@ fn the_categories_step_starts_from_the_default_categories() {
     assert!(enabled(button(&snapshots, "Next")));
     assert!(enabled(button(&snapshots, "Cancel")));
 
-    fixture.change(|dialog, _| dialog.draft.set_groups([3], true));
+    fixture.click(checkbox(&snapshots, "Alpha"));
     let snapshots = fixture.snapshots();
     assert_eq!(
         checkbox(&snapshots, "World saves").indeterminate(),
@@ -282,7 +289,7 @@ fn the_files_step_browses_folders_and_keeps_manual_changes() {
     assert_eq!(checkbox(&snapshots, "a.jar").checked(), Some(true));
     assert!(button(&snapshots, "mods").checked() == Some(true));
 
-    fixture.change(|dialog, _| dialog.set_file("mods/b.jar", false));
+    fixture.click(checkbox(&snapshots, "b.jar"));
     fixture.change(|dialog, cx| dialog.open_folder(String::new(), cx));
     let snapshots = fixture.snapshots();
     assert_eq!(checkbox(&snapshots, "mods").indeterminate(), Some(true));
