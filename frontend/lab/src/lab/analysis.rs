@@ -17,7 +17,7 @@ use axlauncher_core::desktop::{
         ores::{ORE_MIN_VERSION, OreKind},
     },
 };
-use axlauncher_ui::{AppContext, Context, Entity, EventEmitter, InputState, Window};
+use axlauncher_ui::{AppContext, Context, Entity, EventEmitter, InputState, Task, Window};
 
 /// Mineral counting scans at most this many chunks, like the original.
 pub(super) const ORE_MAX_CHUNKS: i64 = 16_536;
@@ -118,6 +118,7 @@ pub(super) struct AreaPanel {
     max_y: Entity<InputState>,
     query: Entity<InputState>,
     generation: u64,
+    task: Option<Task<()>>,
     status: Status,
     progress: Progress,
     ores: Option<minerals::Tally>,
@@ -210,6 +211,12 @@ impl Lab {
         self.area.panel = None;
     }
 
+    pub(super) fn cancel_analysis(&self, cx: &mut Context<'_, Self>) {
+        if let Some(panel) = &self.area.panel {
+            panel.update(cx, AreaPanel::cancel);
+        }
+    }
+
     fn locate_chest(&mut self, at: [i32; 2], window: &mut Window, cx: &mut Context<'_, Self>) {
         self.center_on(at, window, cx);
         self.pin = Some(at);
@@ -249,6 +256,7 @@ impl AreaPanel {
             max_y,
             query,
             generation: 0,
+            task: None,
             status: Status::Idle,
             progress: Progress::default(),
             ores: None,
@@ -300,13 +308,18 @@ impl AreaPanel {
         }
     }
 
-    /// Stops the run after its current step; results so far stay.
+    /// Cancels the active run and keeps the results received so far.
     fn cancel(&mut self, cx: &mut Context<'_, Self>) {
         if self.busy() {
+            drop(self.task.take());
             self.generation += 1;
             self.status = Status::Canceled;
             cx.notify();
         }
+    }
+
+    fn track(&mut self, task: Task<()>) {
+        self.task = Some(task);
     }
 
     /// Starts a run and returns its generation; replies from older runs are dropped.
@@ -325,3 +338,7 @@ impl AreaPanel {
         features::label(kind, cx)
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/frontend/lab/src/lab/analysis.rs"]
+mod tests;

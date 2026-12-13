@@ -129,6 +129,7 @@ path = [
   "frontend/lab/src/lib.rs",
   "frontend/lab/src/i18n.rs",
   "tests/frontend/lab/src/lab_home.rs",
+  "tests/frontend/lab/src/lab/analysis.rs",
   "tests/frontend/lab/src/lab/navigation/journal.rs",
   "tests/frontend/lab/src/lab/canvas/layouts.rs",
   "tests/frontend/lab/src/lab/ores/scan.rs",

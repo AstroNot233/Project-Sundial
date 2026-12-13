@@ -185,8 +185,7 @@ impl AreaPanel {
             generation,
             units,
         };
-        cx.spawn(async move |view, cx| Self::run_minerals(job, view, cx).await)
-            .detach();
+        self.track(cx.spawn(async move |view, cx| Self::run_minerals(job, view, cx).await));
         cx.notify();
     }
 

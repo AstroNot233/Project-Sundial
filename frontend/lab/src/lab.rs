@@ -290,7 +290,8 @@ impl Lab {
         }
     }
 
-    pub(super) fn close(&mut self) {
+    pub(super) fn close(&mut self, cx: &mut Context<'_, Self>) {
+        self.cancel_analysis(cx);
         self.root = None;
         self.underground = None;
         self.layouts = layouts::MapLayouts::default();

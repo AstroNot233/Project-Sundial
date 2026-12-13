@@ -148,7 +148,7 @@ impl LabHome {
     }
 
     pub fn close(&mut self, cx: &mut App) {
-        self.seed_map.update(cx, |lab, _| lab.close());
+        self.seed_map.update(cx, Lab::close);
     }
 
     fn enter(&mut self, tool: Tool, cx: &mut Context<'_, Self>) {

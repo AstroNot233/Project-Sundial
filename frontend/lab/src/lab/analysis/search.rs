@@ -200,8 +200,9 @@ impl AreaPanel {
             rect: self.rect,
         };
         let kinds = self.scope.structures.clone();
-        cx.spawn(async move |view, cx| Self::run_search(source, kinds, generation, view, cx).await)
-            .detach();
+        self.track(cx.spawn(async move |view, cx| {
+            Self::run_search(source, kinds, generation, view, cx).await
+        }));
         cx.notify();
     }
 
