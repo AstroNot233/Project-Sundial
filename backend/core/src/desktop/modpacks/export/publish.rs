@@ -20,7 +20,7 @@ use super::{ModpackExportError, ModpackExportRequest};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModpackExportStage {
     Scanning,
-    Hashing,
+    /// Reading cached identities and, for Modrinth, the listed downloads.
     Identifying,
     Writing,
     Finishing,

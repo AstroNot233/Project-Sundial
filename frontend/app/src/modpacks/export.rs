@@ -1,52 +1,84 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The dialog that describes the pack one instance is written to.
+//! The three-step dialog that turns one instance into a modpack archive.
+//!
+//! Opening it refreshes the instance's content once and then reads a snapshot
+//! from the local content index. The user chooses categories, adjusts single
+//! files and names the pack before choosing where to save it.
 
 use std::rc::Rc;
 
 use axlauncher_core::desktop::{
+    content::DesktopContent,
+    data::DataRoot,
+    events::DesktopEvents,
     instance_model::Instance,
-    modpacks::{ModpackExportFormat, ModpackExportMetadata},
+    modpacks::{ModpackClient, ModpackExportFormat, ModpackExportMetadata},
 };
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    Anchor, AnyElement, App, CheckboxState, Context, DialogFooter, Div, Entity, InputState,
-    NoteTone, QuietMenuItem, WeakEntity, Window, WindowExt, cart_field, cart_field_trigger,
-    cart_note, open_quiet_dialog, primary_button, quiet_checkbox, quiet_dropdown, rems,
-    secondary_button, text_input, v_flex,
+    AnyElement, App, Button, Context, DialogFooter, Entity, InputState, Pixels, Task, WeakEntity,
+    Window, WindowExt, div, open_quiet_dialog, primary_button, px, secondary_button,
 };
 
-use crate::i18n::tr;
-use crate::modpacks::options_list::check_state;
+use crate::i18n::{interpolate, tr};
 
-/// Separates the groups of the export form.
-const GROUP_GAP: axlauncher_ui::Rems = rems(0.75);
+mod categories;
+mod files;
+mod load;
+mod package;
+mod selection;
 
-const FORMATS: [ModpackExportFormat; 2] = [
-    ModpackExportFormat::Modrinth,
-    ModpackExportFormat::CurseForge,
-];
+use load::Load;
+use selection::ExportDraft;
 
-/// What one export form submits.
+/// Fits the file listing and its sizes beside each other.
+const DIALOG_WIDTH: Pixels = px(720.);
+/// Keeps the footer on screen while a long listing scrolls.
+const BODY_HEIGHT: Pixels = px(440.);
+const STEP_COUNT: usize = 3;
+
+/// The services one export dialog reads from.
+#[derive(Clone)]
+pub(crate) struct ExportServices {
+    pub(crate) content: DesktopContent,
+    pub(crate) modpacks: ModpackClient,
+    pub(crate) events: DesktopEvents,
+    pub(crate) data: DataRoot,
+}
+
+/// What one completed dialog submits.
 pub(crate) struct ExportRequest {
     pub(crate) instance: Instance,
     pub(crate) format: ModpackExportFormat,
     pub(crate) metadata: ModpackExportMetadata,
-    pub(crate) include_player_data: bool,
+    pub(crate) files: Vec<String>,
 }
 
 type Submit = Rc<dyn Fn(ExportRequest, &mut Window, &mut App)>;
 
-pub(crate) fn open_export(instance: Instance, submit: Submit, window: &mut Window, cx: &mut App) {
-    let form = cx.new(|cx| ExportForm::new(instance, window, cx));
-    open_quiet_dialog(window, cx, move |dialog, window, cx| {
-        let submit = submit.clone();
-        let (body, footer) = form.update(cx, |form, cx| {
-            (form.body(window, cx), form.footer(&submit, cx))
+/// Opens the dialog. `requirements` names the game and loader the manifest records.
+pub(crate) fn open_export(
+    instance: Instance,
+    requirements: String,
+    services: ExportServices,
+    submit: Submit,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let dialog = cx.new(|cx| ExportDialog::new(instance, requirements, services, window, cx));
+    open_quiet_dialog(window, cx, move |modal, window, cx| {
+        let (title, body, footer) = dialog.update(cx, |dialog, cx| {
+            (
+                dialog.title(cx),
+                dialog.body(window, cx),
+                dialog.footer(&submit, cx),
+            )
         });
-        dialog
-            .title(tr(cx, "instance-export.title"))
+        modal
+            .width(DIALOG_WIDTH)
+            .title(title)
             .child(body)
             .footer(footer)
     });
@@ -86,166 +118,193 @@ fn file_stem(value: &str) -> String {
     }
 }
 
-struct ExportForm {
-    instance: Instance,
-    name: Entity<InputState>,
-    version: Entity<InputState>,
-    author: Entity<InputState>,
-    format: ModpackExportFormat,
-    include_player_data: bool,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Step {
+    Categories,
+    Files,
+    Package,
 }
 
-impl ExportForm {
-    fn new(instance: Instance, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
-        let name =
-            cx.new(|cx| InputState::new(window, cx).default_value(instance.name().to_owned()));
-        let version = cx.new(|cx| InputState::new(window, cx).default_value("1.0.0"));
-        let author = cx.new(|cx| InputState::new(window, cx));
-        cx.observe(&name, |_, _, cx| cx.refresh_windows()).detach();
-        cx.observe(&version, |_, _, cx| cx.refresh_windows())
-            .detach();
-        Self {
-            instance,
-            name,
-            version,
-            author,
-            format: ModpackExportFormat::Modrinth,
-            include_player_data: false,
+impl Step {
+    fn number(self) -> usize {
+        match self {
+            Self::Categories => 1,
+            Self::Files => 2,
+            Self::Package => 3,
         }
     }
 
-    fn body(&self, window: &mut Window, cx: &mut Context<'_, Self>) -> AnyElement {
-        let view = cx.entity().downgrade();
-        let player_data = quiet_checkbox(
-            "instance-export-player-data",
-            tr(cx, "instance-export.player-data"),
-            check_state(self.include_player_data),
-            false,
-            window,
-            cx,
+    fn key(self) -> &'static str {
+        match self {
+            Self::Categories => "instance-export.step-categories",
+            Self::Files => "instance-export.step-files",
+            Self::Package => "instance-export.step-package",
+        }
+    }
+}
+
+struct ExportDialog {
+    instance: Instance,
+    requirements: String,
+    services: ExportServices,
+    step: Step,
+    load: Load,
+    /// Why the content refresh did not finish, when it did not.
+    refresh_note: Option<String>,
+    draft: ExportDraft,
+    folder: String,
+    search: Entity<InputState>,
+    selected_only: bool,
+    package: package::PackageForm,
+    _loading: Option<Task<()>>,
+}
+
+impl ExportDialog {
+    fn new(
+        instance: Instance,
+        requirements: String,
+        services: ExportServices,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Self {
+        let search = cx.new(|cx| InputState::new(window, cx));
+        cx.observe(&search, |_, _, cx| cx.refresh_windows())
+            .detach();
+        let package = package::PackageForm::new(instance.name(), window, cx);
+        let mut dialog = Self {
+            instance,
+            requirements,
+            services,
+            step: Step::Categories,
+            load: Load::default(),
+            refresh_note: None,
+            draft: ExportDraft::default(),
+            folder: String::new(),
+            search,
+            selected_only: false,
+            package,
+            _loading: None,
+        };
+        dialog.start_load(cx);
+        dialog
+    }
+
+    fn title(&self, cx: &App) -> String {
+        let current = self.step.number().to_string();
+        let total = STEP_COUNT.to_string();
+        interpolate(
+            tr(cx, "instance-export.step"),
+            &[
+                ("current", &current),
+                ("total", &total),
+                ("name", tr(cx, self.step.key())),
+            ],
         )
-        .on_change(move |state, _, _, cx| {
-            set_player_data(&view, state == CheckboxState::Checked, cx)
-        });
-        v_flex()
+    }
+
+    fn body(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> AnyElement {
+        let content = match (&self.load, self.step) {
+            (Load::Ready(snapshot), Step::Categories) => {
+                self.categories_step(&snapshot.clone(), window, cx)
+            }
+            (Load::Ready(snapshot), Step::Files) => self.files_step(&snapshot.clone(), window, cx),
+            (Load::Ready(snapshot), Step::Package) => self.package_step(&snapshot.clone(), cx),
+            _ => self.loading_view(cx),
+        };
+        div()
             .id("instance-export-body")
-            .gap(GROUP_GAP)
-            .child(cart_note(
-                tr(cx, "instance-export.hint"),
-                NoteTone::Muted,
-                None,
-                cx,
-            ))
-            .child(cart_field(
-                tr(cx, "instance-export.name"),
-                text_input(&self.name, false, cx).aria_label(tr(cx, "instance-export.name")),
-                cx,
-            ))
-            .child(cart_field(
-                tr(cx, "instance-export.version"),
-                text_input(&self.version, false, cx).aria_label(tr(cx, "instance-export.version")),
-                cx,
-            ))
-            .child(cart_field(
-                tr(cx, "instance-export.author"),
-                text_input(&self.author, false, cx).aria_label(tr(cx, "instance-export.author")),
-                cx,
-            ))
-            .child(self.format_field(cx))
-            .child(player_data)
+            .h(BODY_HEIGHT)
+            .overflow_y_scroll()
+            .child(content)
             .into_any_element()
     }
 
-    fn format_field(&self, cx: &Context<'_, Self>) -> Div {
-        let labels = FORMATS.map(|format| (format, tr(cx, format_key(format)).to_owned()));
-        let current = labels
-            .iter()
-            .find(|(format, _)| *format == self.format)
-            .map(|(_, label)| label.clone())
-            .unwrap_or_default();
-        let selected = self.format;
-        let trigger = cart_field_trigger("instance-export-format", current, None, false, cx);
-        let view = cx.entity().downgrade();
-        let field = quiet_dropdown(trigger, Anchor::TopLeft, false, move |menu, _, _| {
-            format_menu(menu, &labels, selected, &view)
-        });
-        cart_field(tr(cx, "instance-export.format"), field, cx)
+    fn footer(&self, submit: &Submit, cx: &Context<'_, Self>) -> DialogFooter {
+        let back = match self.step {
+            Step::Categories => secondary_button("instance-export-cancel", false, cx)
+                .label(tr(cx, "modpacks.cancel"))
+                .on_click(|_, window, cx| window.close_dialog(cx)),
+            _ => secondary_button("instance-export-back", false, cx)
+                .label(tr(cx, "instance-export.back"))
+                .on_click(cx.listener(|dialog, _, _, cx| dialog.go_back(cx))),
+        };
+        let forward = match self.step {
+            Step::Package => self.confirm_button(submit.clone(), cx),
+            _ => primary_button("instance-export-next", !self.load.is_ready(), cx)
+                .label(tr(cx, "instance-export.next"))
+                .on_click(cx.listener(|dialog, _, _, cx| dialog.go_forward(cx))),
+        };
+        DialogFooter::new().child(back).child(forward)
     }
 
-    fn footer(&self, submit: &Submit, cx: &Context<'_, Self>) -> DialogFooter {
-        let disabled = self.name.read(cx).value().trim().is_empty()
-            || self.version.read(cx).value().trim().is_empty();
-        let submit = submit.clone();
-        let confirm = primary_button("instance-export-confirm", disabled, cx)
+    fn confirm_button(&self, submit: Submit, cx: &Context<'_, Self>) -> Button {
+        primary_button("instance-export-confirm", !self.can_submit(cx), cx)
             .label(tr(cx, "instance-export.confirm"))
-            .on_click(cx.listener(move |form, _, window, cx| form.submit(&submit, window, cx)));
-        let cancel = secondary_button("instance-export-cancel", false, cx)
-            .label(tr(cx, "modpacks.cancel"))
-            .on_click(|_, window, cx| window.close_dialog(cx));
-        DialogFooter::new().child(cancel).child(confirm)
+            .on_click(cx.listener(move |dialog, _, window, cx| dialog.submit(&submit, window, cx)))
+    }
+
+    fn go_back(&mut self, cx: &mut Context<'_, Self>) {
+        self.step = match self.step {
+            Step::Package => Step::Files,
+            Step::Files | Step::Categories => Step::Categories,
+        };
+        changed(cx);
+    }
+
+    fn go_forward(&mut self, cx: &mut Context<'_, Self>) {
+        if !self.load.is_ready() {
+            return;
+        }
+        self.step = match self.step {
+            Step::Categories => Step::Files,
+            Step::Files | Step::Package => Step::Package,
+        };
+        changed(cx);
+    }
+
+    fn selected_paths(&self) -> Vec<String> {
+        match &self.load {
+            Load::Ready(snapshot) => self.draft.selected_paths(&snapshot.files),
+            _ => Vec::new(),
+        }
+    }
+
+    fn can_submit(&self, cx: &App) -> bool {
+        self.package.is_complete(cx) && !self.selected_paths().is_empty()
     }
 
     fn submit(&self, submit: &Submit, window: &mut Window, cx: &mut App) {
-        let name = self.name.read(cx).value().trim().to_owned();
-        let version = self.version.read(cx).value().trim().to_owned();
-        if name.is_empty() || version.is_empty() {
+        if !self.can_submit(cx) {
             return;
         }
-        let author = self.author.read(cx).value().trim().to_owned();
         let request = ExportRequest {
             instance: self.instance.clone(),
-            format: self.format,
-            metadata: ModpackExportMetadata {
-                name,
-                version,
-                summary: None,
-                author: (!author.is_empty()).then_some(author),
-            },
-            include_player_data: self.include_player_data,
+            format: self.package.format,
+            metadata: self.package.metadata(cx),
+            files: self.selected_paths(),
         };
         window.close_dialog(cx);
         submit(request, window, cx);
     }
 }
 
-fn format_menu(
-    menu: axlauncher_ui::QuietMenu,
-    labels: &[(ModpackExportFormat, String)],
-    selected: ModpackExportFormat,
-    view: &WeakEntity<ExportForm>,
-) -> axlauncher_ui::QuietMenu {
-    labels.iter().fold(menu, |menu, (format, label)| {
-        let view = view.clone();
-        let format = *format;
-        menu.item(
-            QuietMenuItem::new(label.clone())
-                .checked(format == selected)
-                .on_click(move |_, cx| choose_format(&view, format, cx)),
-        )
-    })
+/// Re-renders the dialog, which is drawn from outside this entity.
+fn changed(cx: &mut Context<'_, ExportDialog>) {
+    cx.notify();
+    cx.refresh_windows();
 }
 
-fn format_key(format: ModpackExportFormat) -> &'static str {
-    match format {
-        ModpackExportFormat::Modrinth => "instance-export.format-modrinth",
-        ModpackExportFormat::CurseForge => "instance-export.format-curseforge",
-    }
-}
-
-fn choose_format(view: &WeakEntity<ExportForm>, format: ModpackExportFormat, cx: &mut App) {
-    change(view, cx, |form| form.format = format);
-}
-
-fn set_player_data(view: &WeakEntity<ExportForm>, enabled: bool, cx: &mut App) {
-    change(view, cx, |form| form.include_player_data = enabled);
-}
-
-fn change(view: &WeakEntity<ExportForm>, cx: &mut App, update: impl FnOnce(&mut ExportForm)) {
-    if let Err(error) = view.update(cx, |form, cx| {
-        update(form);
-        cx.refresh_windows();
+/// Applies a change from a control callback that outlives no dialog.
+fn update(
+    view: &WeakEntity<ExportDialog>,
+    cx: &mut App,
+    change: impl FnOnce(&mut ExportDialog, &mut Context<'_, ExportDialog>),
+) {
+    if let Err(error) = view.update(cx, |dialog, cx| {
+        change(dialog, cx);
+        changed(cx);
     }) {
-        tracing::debug!(%error, "export form input arrived after the dialog closed");
+        tracing::debug!(%error, "export dialog input arrived after it closed");
     }
 }
 

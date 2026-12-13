@@ -2,9 +2,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Writing a launcher-managed workspace instance back out as a modpack archive.
+//!
+//! The caller first reads a [`ModpackExportSnapshot`] after a content refresh,
+//! lets the user choose files, then exports exactly that selection. Catalog
+//! identity comes from the content index, so neither step reads file bytes to
+//! hash them or searches a catalog.
 
+use std::collections::BTreeSet;
 use std::num::NonZeroU16;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use axlauncher_event::{
@@ -12,29 +18,33 @@ use axlauncher_event::{
     LifecyclePhase,
 };
 use axlauncher_modpack::export as pack_export;
-use axlauncher_modpack::export::{
-    CurseForgeIds, ExportFile, ExportFormat, ExportMetadata, ExportPack, ModrinthFile,
-};
+use axlauncher_modpack::export::{ExportFormat, ExportMetadata};
 use axlauncher_scheduler_backend::{Cancellation, Reply, SchedulerError};
-use axlauncher_spi::LoaderKind;
-use axlauncher_storage::{DataDir, DiagnosticDirectory};
+use axlauncher_storage::DiagnosticDirectory;
 use uuid::Uuid;
 
 use super::ModpackClient;
+use crate::desktop::content::ContentInstance;
 use crate::desktop::{data::DataRoot, events::DesktopEvents, instance_model::Instance};
 
+mod assemble;
+mod categories;
 mod identify;
 mod publish;
 mod scan;
+mod snapshot;
 
+pub use categories::ExportCategory;
 pub use publish::{ModpackExportProgressEvent, ModpackExportStage};
-
-use identify::{Hashed, Identity};
+pub use snapshot::{ExportCandidate, ExportGroup, ExportSources, ModpackExportSnapshot};
 
 const EXPORT_QUERY: CallbackOptions =
     CallbackOptions::new("modpack-export", 0, Duration::from_hours(24));
+const SNAPSHOT_QUERY: CallbackOptions =
+    CallbackOptions::new("modpack-export-snapshot", 0, Duration::from_mins(10));
 
 pub type ModpackExportReply = Reply<ModpackExportResult, ModpackExportError>;
+pub type ModpackExportSnapshotReply = Reply<ModpackExportSnapshot, ModpackExportError>;
 
 /// The platform directory an export save dialog starts from.
 pub fn default_export_directory() -> Option<PathBuf> {
@@ -84,7 +94,8 @@ pub struct ModpackExportRequest {
     instance: Instance,
     format: ModpackExportFormat,
     metadata: ModpackExportMetadata,
-    include_player_data: bool,
+    /// Instance-relative names chosen from a snapshot.
+    files: BTreeSet<String>,
     destination: PathBuf,
 }
 
@@ -94,16 +105,16 @@ impl ModpackExportRequest {
         instance: Instance,
         format: ModpackExportFormat,
         metadata: ModpackExportMetadata,
+        files: impl IntoIterator<Item = String>,
         destination: PathBuf,
-        include_player_data: bool,
     ) -> Self {
         Self {
             data,
             instance,
             format,
             metadata,
+            files: files.into_iter().collect(),
             destination,
-            include_player_data,
         }
     }
 }
@@ -160,6 +171,8 @@ pub enum ModpackExportError {
     InstanceChanged,
     #[error("The export could not be prepared: {0}")]
     Preparation(String),
+    #[error("Modrinth download links could not be read: {0}")]
+    Catalog(String),
     #[error(transparent)]
     Pack(#[from] pack_export::ExportError),
 }
@@ -172,7 +185,24 @@ impl ModpackExportError {
 }
 
 impl ModpackClient {
-    /// Copies one workspace instance into an archive at a caller-chosen path.
+    /// Lists the files one instance can export, using the last content refresh.
+    pub fn export_snapshot(
+        &self,
+        data: DataRoot,
+        instance: Instance,
+    ) -> ModpackExportSnapshotReply {
+        let scope = EventScope::Installation(Uuid::new_v4());
+        let query = EventEnvelope::new(scope, EventOrigin::User, SnapshotQuery(data, instance));
+        self.events().query(
+            query,
+            SNAPSHOT_QUERY,
+            |SnapshotQuery(data, instance)| async move {
+                super::blocking(move || snapshot::read(&data.0, &instance)).await?
+            },
+        )
+    }
+
+    /// Copies the selected files of one workspace instance into an archive.
     pub fn export(
         &self,
         request: ModpackExportRequest,
@@ -193,6 +223,15 @@ impl ModpackClient {
 }
 
 #[derive(Clone)]
+struct SnapshotQuery(DataRoot, Instance);
+
+impl EventPayload for SnapshotQuery {
+    const CATEGORY: EventCategory = EventCategory::Instance;
+    const PHASE: LifecyclePhase = LifecyclePhase::Requested;
+    const SCHEMA_VERSION: NonZeroU16 = crate::desktop::EVENT_SCHEMA_VERSION;
+}
+
+#[derive(Clone)]
 struct ExportCommand(ModpackExportRequest);
 
 impl EventPayload for ExportCommand {
@@ -201,39 +240,54 @@ impl EventPayload for ExportCommand {
     const SCHEMA_VERSION: NonZeroU16 = crate::desktop::EVENT_SCHEMA_VERSION;
 }
 
+/// The content view of a workspace instance whose profile is still current.
+fn workspace(instance: &Instance) -> Result<ContentInstance, ModpackExportError> {
+    let profile_id = instance
+        .profile_id()
+        .ok_or(ModpackExportError::UnsupportedInstance)?;
+    let content = instance
+        .content_instance()
+        .ok_or(ModpackExportError::UnsupportedInstance)?;
+    let current = axlauncher_state::profile::read(content.directory())
+        .map_err(|_| ModpackExportError::InstanceChanged)?
+        .ok_or(ModpackExportError::InstanceChanged)?;
+    if current.id() != profile_id {
+        return Err(ModpackExportError::InstanceChanged);
+    }
+    Ok(content)
+}
+
 fn run(
     events: &DesktopEvents,
     request: &ModpackExportRequest,
     signal: &Cancellation,
     scope: EventScope,
 ) -> Result<ModpackExportResult, ModpackExportError> {
-    let instance = &request.instance;
-    if instance.profile_id().is_none() {
-        return Err(ModpackExportError::UnsupportedInstance);
-    }
-    let directory = instance.location().directory().to_path_buf();
-    verify_profile(&directory, instance)?;
-    let data = request.data.0.clone();
+    let content = workspace(&request.instance)?;
+    let directory = content.directory().to_path_buf();
+    let data = &request.data.0;
     let mut reporter = Reporter::new(events, scope);
-    let tree = DiagnosticDirectory::open(&directory)
-        .map_err(|error| ModpackExportError::Preparation(error.to_string()))?;
-    let walked = tree
-        .walk()
-        .map_err(|error| ModpackExportError::Preparation(error.to_string()))?;
-    let selection = scan::candidates(walked, request.include_player_data);
+    reporter.sample(ModpackExportStage::Scanning, 0, request.files.len());
+    let tree = DiagnosticDirectory::open(&directory).map_err(preparation)?;
+    let walked = tree.walk().map_err(preparation)?;
+    let selection = scan::selected(walked, &request.files);
     let mut warnings = selection_warnings(&selection);
-    let needs = identify::Needs {
-        modrinth: request.format == ModpackExportFormat::Modrinth,
-        curseforge: request.format == ModpackExportFormat::CurseForge,
+    reporter.sample(ModpackExportStage::Identifying, 0, selection.files.len());
+    let identities = assemble::identities(data, &content, &selection.files, &mut warnings);
+    let downloads = match request.format {
+        ModpackExportFormat::Modrinth => identify::modrinth_files(&identities, signal)?,
+        ModpackExportFormat::CurseForge => std::collections::BTreeMap::new(),
     };
-    reporter.sample(ModpackExportStage::Scanning, 0, selection.files.len());
-    let (hashed, identities, lookup_warnings) =
-        identify_files(&data, &directory, &selection, needs, signal, &mut reporter)?;
-    warnings.extend(lookup_warnings);
-    let pack = assemble(request, &hashed, &identities, &mut warnings)?;
+    let pack = assemble::pack(
+        request,
+        &selection.files,
+        &identities,
+        &downloads,
+        &mut warnings,
+    )?;
     reporter.sample(ModpackExportStage::Writing, 0, pack.files.len());
     let report = publish::write(
-        &data,
+        data,
         &directory,
         &tree,
         request,
@@ -258,138 +312,30 @@ fn run(
     })
 }
 
-fn identify_files(
-    data: &DataDir,
-    directory: &Path,
-    selection: &scan::Selection,
-    needs: identify::Needs,
-    signal: &Cancellation,
-    reporter: &mut Reporter<'_>,
-) -> Result<(Vec<Hashed>, Vec<Option<Identity>>, Vec<String>), ModpackExportError> {
-    let total = selection.files.len();
-    let hashed = identify::hash(
-        data,
-        directory,
-        &selection.files,
-        needs,
-        signal,
-        &mut |done| {
-            reporter.sample(ModpackExportStage::Hashing, done, total);
-        },
-    )?;
-    reporter.sample(ModpackExportStage::Identifying, total, total);
-    let lock = axlauncher_state::profile::read_pack_lock(directory)
-        .ok()
-        .flatten();
-    let (identities, warnings) = identify::resolve(data, needs, lock.as_ref(), &hashed, signal);
-    Ok((hashed, identities, warnings))
+fn preparation(error: std::io::Error) -> ModpackExportError {
+    ModpackExportError::Preparation(error.to_string())
 }
 
 fn selection_warnings(selection: &scan::Selection) -> Vec<String> {
-    let mut warnings = Vec::new();
-    if selection.skipped > 0 {
-        warnings.extend([format!(
-            "{} entries were skipped because a pack cannot name them",
-            selection.skipped
-        )]);
-    }
-    if selection.duplicates > 0 {
-        warnings.extend([format!(
-            "{} disabled copies were skipped because their enabled file is included",
-            selection.duplicates
-        )]);
-    }
-    warnings
-}
-
-fn verify_profile(directory: &Path, instance: &Instance) -> Result<(), ModpackExportError> {
-    let current = axlauncher_state::profile::read(directory)
-        .map_err(|_| ModpackExportError::InstanceChanged)?
-        .ok_or(ModpackExportError::InstanceChanged)?;
-    if instance.profile_id() != Some(current.id()) {
-        return Err(ModpackExportError::InstanceChanged);
-    }
-    Ok(())
-}
-
-fn assemble(
-    request: &ModpackExportRequest,
-    files: &[Hashed],
-    identities: &[Option<Identity>],
-    warnings: &mut Vec<String>,
-) -> Result<ExportPack, ModpackExportError> {
-    let game = request
-        .instance
-        .game()
-        .ok_or(ModpackExportError::InstanceChanged)?;
-    let minecraft = game
-        .base()
-        .ok_or(ModpackExportError::InstanceChanged)?
-        .to_owned();
-    let loader = loader(game.loader())?;
-    let mut unlisted = 0;
-    let mut export_files = Vec::with_capacity(files.len());
-    for (index, file) in files.iter().enumerate() {
-        let identity = identities.get(index).and_then(Option::as_ref);
-        let (modrinth, curseforge) = references(request.format, file, identity);
-        if modrinth.is_none() && curseforge.is_none() {
-            unlisted += 1;
-        }
-        export_files.push(ExportFile {
-            path: file.path.clone(),
-            disabled: file.disabled,
-            size: file.size,
-            modrinth,
-            curseforge,
-        });
-    }
-    if unlisted > 0 {
-        warnings.extend([format!(
-            "{unlisted} files have no catalog source and were bundled in the override tree"
-        )]);
-    }
-    Ok(ExportPack {
-        metadata: request.metadata.clone().into(),
-        minecraft,
-        loader,
-        files: export_files,
-    })
-}
-
-fn loader(
-    loader: Option<&crate::desktop::instance_model::LoaderDescriptor<'_>>,
-) -> Result<Option<(LoaderKind, String)>, ModpackExportError> {
-    let Some(loader) = loader else {
-        return Ok(None);
-    };
-    let kind = LoaderKind::parse(loader.kind()).ok_or_else(|| {
-        ModpackExportError::Preparation(format!("unknown mod loader {:?}", loader.kind()))
-    })?;
-    let version = loader.build().ok_or_else(|| {
-        ModpackExportError::Preparation("the instance records no mod loader version".into())
-    })?;
-    Ok(Some((kind, version.to_owned())))
-}
-
-fn references(
-    format: ModpackExportFormat,
-    file: &Hashed,
-    identity: Option<&Identity>,
-) -> (Option<ModrinthFile>, Option<CurseForgeIds>) {
-    let Some(identity) = identity else {
-        return (None, None);
-    };
-    match format {
-        ModpackExportFormat::Modrinth => {
-            let modrinth = identity.modrinth.clone().map(|url| ModrinthFile {
-                sha1: file.sha1.as_str().to_owned(),
-                sha512: file.sha512.clone(),
-                downloads: vec![url],
-            });
-            (modrinth, None)
-        }
-        ModpackExportFormat::CurseForge => (None, identity.curseforge),
-    }
+    let notes = [
+        (
+            selection.skipped,
+            "entries were skipped because a pack cannot name them",
+        ),
+        (
+            selection.duplicates,
+            "disabled copies were skipped because their enabled file is included",
+        ),
+        (
+            selection.missing,
+            "selected files were skipped because they changed or a pack cannot carry them",
+        ),
+    ];
+    notes
+        .into_iter()
+        .filter(|(count, _)| *count > 0)
+        .map(|(count, note)| format!("{count} {note}"))
+        .collect()
 }
 
 struct Reporter<'a> {

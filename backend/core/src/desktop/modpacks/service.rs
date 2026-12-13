@@ -24,9 +24,10 @@ pub use axlauncher_domain::pack::PackLink;
 pub use catalog::CatalogPack;
 pub use catalog::PackUpdate;
 pub use export::{
-    ModpackExportCancellation, ModpackExportError, ModpackExportFormat, ModpackExportMetadata,
-    ModpackExportProgressEvent, ModpackExportReply, ModpackExportRequest, ModpackExportResult,
-    ModpackExportStage, default_export_directory,
+    ExportCandidate, ExportCategory, ExportGroup, ExportSources, ModpackExportCancellation,
+    ModpackExportError, ModpackExportFormat, ModpackExportMetadata, ModpackExportProgressEvent,
+    ModpackExportReply, ModpackExportRequest, ModpackExportResult, ModpackExportSnapshot,
+    ModpackExportSnapshotReply, ModpackExportStage, default_export_directory,
 };
 pub use facade::{ModpackClient, ModpackInspectReply, ModpackInstallReply};
 pub use request::ModpackRequest;

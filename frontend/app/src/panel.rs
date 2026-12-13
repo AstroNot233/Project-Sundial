@@ -82,10 +82,7 @@ pub(crate) struct RootView {
     modpacks: ModpackClient,
     modpack_attempts: Entity<ModpackAttempts>,
     exports: HashMap<PathBuf, instances::ExportRun>,
-    pack_checks: HashMap<
-        axlauncher_core::desktop::instance_model::InstanceId,
-        discover_modpacks::CheckedPack,
-    >,
+    pack_checks: HashMap<InstanceId, discover_modpacks::CheckedPack>,
     downloads: Entity<downloads::DownloadsPanel>,
     #[cfg(feature = "dev-tools")]
     download_debug: Entity<download_debug::DownloadDebug>,

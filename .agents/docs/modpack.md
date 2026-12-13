@@ -306,10 +306,24 @@ SHA-256 for its index and metadata and can use other algorithms for payloads.
 ## Writing a pack from an instance
 
 `axlauncher_modpack::export` writes one launcher-managed workspace instance into
-a `.mrpack` or a CurseForge `.zip`. It receives classified files, their digests
-and a caller-owned output sink, so it performs no discovery, hashing or network
-work. `core::desktop::modpacks` hashes the instance tree, resolves catalog
-identity in a fixed order and publishes progress on the request's event scope.
+a `.mrpack` or a CurseForge `.zip`. It receives classified files, each format's
+catalog reference and a caller-owned output sink, so it performs no discovery,
+hashing or network work.
+
+`core::desktop::modpacks` exports in two calls. The dialog first refreshes the
+instance content once, then reads a snapshot: the walked tree, sorted by the
+category rules in `export/categories.rs`, with each file's sources taken from
+the content cache and content index. The export call writes exactly the chosen
+paths. Neither call hashes files or searches a catalog:
+
+- A cached SHA-1 counts only while the file's size and modification time match
+  its content cache row. A changed file is bundled, never listed by a stale
+  identity.
+- A CurseForge export is fully local. The content index records project and file
+  IDs, and the pack lock covers files a pack installed.
+- A Modrinth export reads the known version records in batches, because the
+  index stores neither the CDN URL nor SHA-512. A failed read fails the export
+  instead of silently bundling the files.
 
 | Instance file | Standard `.mrpack` | CurseForge `.zip` |
 | --- | --- | --- |
@@ -393,9 +407,9 @@ identity in a fixed order and publishes progress on the request's event scope.
   one layer. Stage new installs so failure or cancellation leaves existing
   data intact and does not publish a partially prepared profile.
 - Export reuses the reader's path, digest and limit rules in reverse. Write the
-  manifest last, refuse conflicting destinations, and keep player data
-  (`saves/`, `options.txt`, `servers.dat`, `screenshots/`) out unless the caller
-  asked for it.
+  manifest last and refuse conflicting destinations. Launcher state, game
+  runtime, logs and credentials are protected and never offered. Worlds,
+  screenshots, the server list and personal records start unselected.
 - Verify with small fixtures that exercise the format-specific behavior. Cover
   Modrinth side filters, optional selection, alternative URLs, digest failure,
   and side-specific override precedence. Cover CurseForge pair matching,

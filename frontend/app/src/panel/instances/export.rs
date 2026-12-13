@@ -22,7 +22,7 @@ use axlauncher_ui::{
 
 use crate::event_subscriptions::{LatestSubscription, subscribe_latest};
 use crate::i18n::{interpolate, tr};
-use crate::modpacks::export::{self, ExportRequest};
+use crate::modpacks::export::{self, ExportRequest, ExportServices};
 use crate::panel::RootView;
 
 /// One export running for an instance directory.
@@ -87,12 +87,22 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
+        let Some(data) = self.paths.clone() else {
+            return;
+        };
+        let services = ExportServices {
+            content: self.content_client.bind(data.clone()),
+            modpacks: self.modpacks.clone(),
+            events: self.events.clone(),
+            data,
+        };
         let entity = cx.entity().downgrade();
         let submit: Rc<dyn Fn(ExportRequest, &mut Window, &mut App)> =
             Rc::new(move |request, _window, cx| {
                 RootView::request_export_destination(entity.clone(), request, cx);
             });
-        export::open_export(instance, submit, window, cx);
+        let requirements = requirements(&instance);
+        export::open_export(instance, requirements, services, submit, window, cx);
     }
 
     fn begin_instance_export(
@@ -117,8 +127,8 @@ impl RootView {
             instance,
             request.format,
             request.metadata,
+            request.files,
             destination,
-            request.include_player_data,
         );
         let reply = self.modpacks.export(export_request, &mut cancellation);
         let watched = directory.clone();
@@ -273,9 +283,27 @@ impl RootView {
 fn stage_key(stage: ModpackExportStage) -> &'static str {
     match stage {
         ModpackExportStage::Scanning => "instance-export.stage-scanning",
-        ModpackExportStage::Hashing => "instance-export.stage-hashing",
         ModpackExportStage::Identifying => "instance-export.stage-identifying",
         ModpackExportStage::Writing => "instance-export.stage-writing",
         ModpackExportStage::Finishing => "instance-export.stage-finishing",
     }
+}
+
+/// The game and loader line the export dialog shows for the manifest.
+fn requirements(instance: &Instance) -> String {
+    let game = instance.game();
+    let minecraft = game
+        .as_ref()
+        .and_then(|game| game.base())
+        .unwrap_or_default();
+    let mut line = format!("Minecraft {minecraft}");
+    if let Some(loader) = game.as_ref().and_then(|game| game.loader()) {
+        line.push_str(" · ");
+        line.push_str(&super::loader_label(loader.kind()));
+        if let Some(build) = loader.build() {
+            line.push(' ');
+            line.push_str(build);
+        }
+    }
+    line
 }

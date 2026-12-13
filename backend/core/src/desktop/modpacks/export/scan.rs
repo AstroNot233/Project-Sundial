@@ -4,62 +4,86 @@
 //! The instance files one pack may carry.
 
 use std::collections::BTreeSet;
+use std::time::SystemTime;
 
 use axlauncher_domain::pack::PackPath;
-use axlauncher_storage::InstanceTree;
+use axlauncher_storage::{InstanceTree, TreeFile};
 
-/// One file a pack may carry, named by its enabled path.
+use super::categories;
+
+/// The walked files a pack may carry and how many the protection rules removed.
+pub(super) struct Exportable {
+    pub(super) files: Vec<TreeFile>,
+    pub(super) protected: usize,
+    pub(super) skipped: usize,
+}
+
+/// One selected file, named by its enabled path.
 pub(super) struct Candidate {
     pub(super) path: PackPath,
     pub(super) disabled: bool,
+    pub(super) size: u64,
+    pub(super) modified: Option<SystemTime>,
 }
 
-/// The files a pack carries and the entries a pack cannot express.
+impl Candidate {
+    /// The name this file has in the instance directory.
+    pub(super) fn disk_name(&self) -> String {
+        if self.disabled {
+            format!("{}.disabled", self.path.as_str())
+        } else {
+            self.path.as_str().to_owned()
+        }
+    }
+}
+
+/// The selected files a pack carries and the entries it had to leave out.
 pub(super) struct Selection {
     pub(super) files: Vec<Candidate>,
     pub(super) skipped: usize,
     pub(super) duplicates: usize,
+    /// Selected paths that no longer exist or that a pack cannot carry.
+    pub(super) missing: usize,
 }
 
-const LAUNCHER_ROOTS: [&str; 12] = [
-    ".axlprofile",
-    ".axlpack",
-    ".axl-pack-backup",
-    ".axl-runtime",
-    ".axlcache",
-    ".axl-staging",
-    ".axlauncher-staging",
-    "AXLauncher",
-    "logs",
-    "crash-reports",
-    ".fabric",
-    ".mixin.out",
-];
-const GAME_ROOTS: [&str; 3] = ["versions", "libraries", "assets"];
-const PLAYER_ROOTS: [&str; 2] = ["saves", "screenshots"];
-const PLAYER_FILES: [&str; 2] = ["options.txt", "servers.dat"];
-const LAUNCHER_FILES: [&str; 4] = [
-    "changes.json",
-    "data/names.sqlite3",
-    "content-names.sqlite3",
-    "content-names.sqlite3.xz",
-];
-
-/// Splits one walked tree into the files a pack carries.
-pub(super) fn candidates(tree: InstanceTree, include_player_data: bool) -> Selection {
-    let mut selection = Selection {
-        files: Vec::with_capacity(tree.files.len()),
+/// Removes the files no pack may carry from one walked tree.
+pub(super) fn exportable(tree: InstanceTree) -> Exportable {
+    let total = tree.files.len();
+    let files: Vec<TreeFile> = tree
+        .files
+        .into_iter()
+        .filter(|file| !categories::protected(&file.path))
+        .collect();
+    Exportable {
+        protected: total - files.len(),
+        files,
         skipped: tree.skipped,
+    }
+}
+
+/// The requested files of one walked tree, by their enabled names.
+pub(super) fn selected(tree: InstanceTree, requested: &BTreeSet<String>) -> Selection {
+    let exportable = exportable(tree);
+    let mut selection = Selection {
+        files: Vec::with_capacity(requested.len()),
+        skipped: 0,
         duplicates: 0,
+        missing: requested.len(),
     };
-    let mut parsed = Vec::with_capacity(tree.files.len());
-    for path in tree.files.into_iter().map(|file| file.path) {
-        if excluded(&path, include_player_data) {
+    let mut parsed = Vec::with_capacity(requested.len());
+    for file in exportable.files {
+        if !requested.contains(&file.path) {
             continue;
         }
-        let (enabled, disabled) = split_disabled(&path);
+        selection.missing -= 1;
+        let (enabled, disabled) = split_disabled(&file.path);
         match PackPath::parse(enabled) {
-            Ok(path) => parsed.push(Candidate { path, disabled }),
+            Ok(path) => parsed.push(Candidate {
+                path,
+                disabled,
+                size: file.size,
+                modified: file.modified,
+            }),
             Err(_) => selection.skipped += 1,
         }
     }
@@ -80,37 +104,7 @@ pub(super) fn candidates(tree: InstanceTree, include_player_data: bool) -> Selec
 
 fn split_disabled(path: &str) -> (&str, bool) {
     match path.strip_suffix(".disabled") {
-        Some(enabled) if !enabled.is_empty() => (enabled, true),
+        Some(enabled) if !enabled.is_empty() && !enabled.ends_with('/') => (enabled, true),
         _ => (path, false),
     }
-}
-
-fn excluded(path: &str, include_player_data: bool) -> bool {
-    let first = path.split('/').next().unwrap_or_default();
-    let name = path.rsplit('/').next().unwrap_or(path);
-    if LAUNCHER_ROOTS
-        .iter()
-        .chain(GAME_ROOTS.iter())
-        .any(|root| root.eq_ignore_ascii_case(first))
-    {
-        return true;
-    }
-    if LAUNCHER_FILES
-        .iter()
-        .any(|file| file.eq_ignore_ascii_case(path))
-        || name == ".DS_Store"
-        || name.ends_with(".axl-old")
-        || (name.starts_with("hs_err_pid") && name.ends_with(".log"))
-    {
-        return true;
-    }
-    if include_player_data {
-        return false;
-    }
-    PLAYER_ROOTS
-        .iter()
-        .any(|root| root.eq_ignore_ascii_case(first))
-        || PLAYER_FILES
-            .iter()
-            .any(|file| file.eq_ignore_ascii_case(path))
 }
