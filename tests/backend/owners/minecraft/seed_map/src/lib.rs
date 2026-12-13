@@ -4,6 +4,16 @@
 use super::*;
 
 #[test]
+fn spawn_identity_uses_effective_world_type_without_the_display_dimension() {
+    let standard = World::new("10292992", "1.21.3", Dimension::Overworld, 64).unwrap();
+    let nether = World::new("10292992", "1.21.3", Dimension::Nether, 128).unwrap();
+    let historical = World::new("10292992", "1.2.5", Dimension::Overworld, 64).unwrap();
+    assert!(standard.same_spawn(nether));
+    assert!(!standard.same_spawn(standard.with_large_biomes(true)));
+    assert!(historical.same_spawn(historical.with_large_biomes(true)));
+}
+
+#[test]
 fn parses_java_seeds_and_preserves_negative_coordinates() {
     let map = |seed| World::new(seed, "1.21.1", Dimension::Overworld, 64).unwrap();
     assert_eq!(map(" hello ").seed, 99_162_322);

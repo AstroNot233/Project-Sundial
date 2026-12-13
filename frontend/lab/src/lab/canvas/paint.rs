@@ -39,7 +39,7 @@ impl Lab {
         if self.mode == super::Mode::Structures {
             self.paint_structures(window, cx);
         }
-        self.paint_ores(window, cx);
+        self.paint_ores(window);
         for marker in self
             .markers()
             .into_iter()
@@ -52,7 +52,7 @@ impl Lab {
     }
 
     fn paint_structures(&self, window: &mut Window, cx: &App) {
-        let done = self.completed_set(cx);
+        let done = self.completed_set();
         let drawn = self
             .markers()
             .into_iter()

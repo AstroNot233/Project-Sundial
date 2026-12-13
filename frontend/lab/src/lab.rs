@@ -70,7 +70,7 @@ mod underground;
 mod view;
 
 use axlauncher_core::desktop::data::DataRoot;
-use axlauncher_core::desktop::seed_history::{SeedHistory, SeedSource};
+use axlauncher_core::desktop::seed_history::{SeedEntry, SeedHistory, SeedSource};
 use axlauncher_core::desktop::seed_map::{
     Dimension, Feature, InvalidSlice, LANES, Layers, Marker, World,
 };
@@ -137,7 +137,8 @@ pub(super) struct Lab {
     highlight: biome_panel::Highlight,
     biome_search: Entity<InputState>,
     history: SeedHistory,
-    history_revision: u64,
+    history_io: journal::HistoryQueue,
+    generated_seed: Option<SeedEntry>,
     seed_source: Option<SeedSource>,
     seed_label: Option<String>,
     notice: Option<String>,
@@ -222,7 +223,8 @@ impl Lab {
             highlight: biome_panel::Highlight::default(),
             biome_search: Self::search_field(window, cx),
             history: SeedHistory::default(),
-            history_revision: 0,
+            history_io: journal::HistoryQueue::default(),
+            generated_seed: None,
             seed_source: None,
             seed_label: None,
             notice: None,
@@ -290,6 +292,8 @@ impl Lab {
 
     pub(super) fn close(&mut self) {
         self.root = None;
+        self.underground = None;
+        self.layouts = layouts::MapLayouts::default();
         self.leases.clear();
         self.tiles.stop();
         self.ores.stop();
@@ -340,9 +344,7 @@ impl Lab {
             self.pin = self.pin.filter(|_| !new_seed);
             self.load_spawn(previous, cx);
         }
-        if new_seed {
-            self.record_seed(cx);
-        }
+        self.record_generated_seed(new_seed, cx);
         self.load_profile(cx);
         self.error = None;
         self.zoom_target = None;

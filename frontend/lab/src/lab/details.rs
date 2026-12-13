@@ -120,7 +120,7 @@ impl Lab {
         let state = Box::new(move |cx: &App| {
             owner
                 .upgrade()
-                .map(|lab| lab.read(cx).marker_state(marker, cx))
+                .map(|lab| lab.read(cx).marker_state(marker))
                 .unwrap_or_default()
         });
         InspectorInputs {
@@ -131,9 +131,9 @@ impl Lab {
         }
     }
 
-    fn marker_state(&self, marker: Marker, cx: &App) -> MarkerState {
+    fn marker_state(&self, marker: Marker) -> MarkerState {
         MarkerState {
-            done: self.is_completed(marker, cx),
+            done: self.is_completed(marker),
             drafting: self.drafting,
             color: self.marker_color,
         }

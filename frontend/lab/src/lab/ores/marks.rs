@@ -40,11 +40,11 @@ impl Lab {
         self.camera.screen([hit.at[0], hit.at[2]])
     }
 
-    pub(in crate::lab) fn paint_ores(&self, window: &mut Window, cx: &App) {
+    pub(in crate::lab) fn paint_ores(&self, window: &mut Window) {
         if self.mode != Mode::Ores || self.camera.scale > ORE_MAX_SCALE {
             return;
         }
-        let mined = self.mined(cx);
+        let mined = self.mined();
         let view = self.camera.bounds.dilate(px(CULL));
         let visible = self
             .ores
@@ -143,7 +143,7 @@ impl Lab {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
-        let state = if self.mined(cx).contains(&hit.key()) {
+        let state = if self.mined().contains(&hit.key()) {
             CheckboxState::Checked
         } else {
             CheckboxState::Unchecked

@@ -149,7 +149,7 @@ impl Lab {
             .into_any_element()
     }
     pub(super) fn saved_markers(&self, cx: &Context<'_, Self>) -> AnyElement {
-        let markers = self.custom_markers(cx);
+        let markers = self.custom_markers();
         let mut list = v_flex().gap_1().child(
             h_flex()
                 .mb_2()
@@ -255,7 +255,7 @@ impl Lab {
             Pick::Custom(index) => Some(index),
             _ => None,
         };
-        self.custom_markers(cx)
+        self.custom_markers()
             .into_iter()
             .filter_map(|(index, marker)| {
                 custom_pin(index, selected == Some(index), self.camera, marker, cx)

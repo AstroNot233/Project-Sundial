@@ -203,9 +203,14 @@ impl World {
         })
     }
 
-    /// Worlds that share seed and version have the same spawn and structures.
+    /// History groups generated worlds by seed and version.
     pub fn same_seed(self, other: Self) -> bool {
         self.seed == other.seed && self.version == other.version
+    }
+
+    /// The Overworld spawn depends on the seed, version and effective generator flags.
+    pub fn same_spawn(self, other: Self) -> bool {
+        self.same_seed(other) && self.flags() == other.flags()
     }
 
     pub fn dimension(self) -> Dimension {

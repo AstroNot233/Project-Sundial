@@ -4,18 +4,22 @@
 //! Close-up structure layouts: piece footprints drawn on the map and labelled badges.
 
 use super::{Lab, features, markers::icon_scale};
-use axlauncher_core::desktop::seed_map::{Feature, Layout, Marker, Renderer, World};
+use axlauncher_core::desktop::seed_map::{Feature, Marker, Part, Renderer, World};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, AnyElement, App, AppContext, Bounds, Context, Label, SurfaceLevels, Window, div,
     fill, img, px, rgb,
 };
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 /// Layouts appear at 2 blocks per pixel or closer, like the original map.
 pub(super) const LAYOUT_MAX_SCALE: f64 = 2.;
 /// Structures this many blocks outside the view still load, so panning reveals them at once.
 const LOOKAHEAD: f64 = 256.;
+const LAYOUT_LIMIT: usize = 128;
 const PIECE: u32 = 0x4F9CFF;
 const PIECE_SELECTED: u32 = 0xFF9A3C;
 const PIECE_PORTAL: u32 = 0x1BD96A;
@@ -26,7 +30,7 @@ const BADGE_SIDE_INSET: f32 = 56.;
 
 enum Entry {
     Pending,
-    Ready(Arc<Layout>),
+    Ready(Arc<[Part]>),
     Failed,
 }
 
@@ -45,19 +49,25 @@ struct Badge {
 }
 
 impl MapLayouts {
-    fn ready(&self, marker: Marker) -> Option<&Arc<Layout>> {
+    fn ready(&self, marker: Marker) -> Option<&Arc<[Part]>> {
         match self.entries.get(&marker) {
-            Some(Entry::Ready(layout)) if !layout.parts.is_empty() => Some(layout),
+            Some(Entry::Ready(parts)) if !parts.is_empty() => Some(parts),
             _ => None,
         }
     }
+
+    fn retain_nearby(&mut self, candidates: &[Marker]) {
+        let nearby: HashSet<_> = candidates.iter().copied().collect();
+        self.entries
+            .retain(|marker, entry| nearby.contains(marker) || matches!(entry, Entry::Pending));
+    }
 }
 
-fn layout_extent(layout: &Layout) -> ([i32; 2], [i32; 2]) {
-    let min = layout.parts.iter().fold([i32::MAX; 2], |m, p| {
+fn layout_extent(parts: &[Part]) -> ([i32; 2], [i32; 2]) {
+    let min = parts.iter().fold([i32::MAX; 2], |m, p| {
         [m[0].min(p.min[0]), m[1].min(p.min[2])]
     });
-    let max = layout.parts.iter().fold([i32::MIN; 2], |m, p| {
+    let max = parts.iter().fold([i32::MIN; 2], |m, p| {
         [m[0].max(p.max[0] + 1), m[1].max(p.max[2] + 1)]
     });
     (min, max)
@@ -74,6 +84,9 @@ impl Lab {
     }
 
     fn layout_candidates(&self) -> Vec<Marker> {
+        if !self.layouts_visible() {
+            return Vec::new();
+        }
         let [left, top] = self.camera.world(self.camera.bounds.origin);
         let [right, bottom] = self.camera.world(self.camera.bounds.bottom_right());
         let level = self.camera.level();
@@ -94,7 +107,9 @@ impl Lab {
             .filter(inside)
             .collect::<Vec<_>>();
         let distance = |m: &Marker| (f64::from(m.at[0]) - cx).hypot(f64::from(m.at[1]) - cz);
-        found.sort_by(|a, b| distance(a).total_cmp(&distance(b)));
+        found.sort_by(|a, b| distance(a).total_cmp(&distance(b)).then(a.cmp(b)));
+        found.dedup();
+        found.truncate(LAYOUT_LIMIT);
         found
     }
 
@@ -109,11 +124,12 @@ impl Lab {
         let (Some(world), Some(root)) = (self.world, self.root.clone()) else {
             return;
         };
-        if self.layouts.busy || !self.layouts_visible() {
+        let candidates = self.layout_candidates();
+        self.layouts.retain_nearby(&candidates);
+        if self.layouts.busy {
             return;
         }
-        let Some(marker) = self
-            .layout_candidates()
+        let Some(marker) = candidates
             .into_iter()
             .find(|m| !self.layouts.entries.contains_key(m))
         else {
@@ -126,6 +142,7 @@ impl Lab {
                 .map_err(|e| format!("{e:?}"))?
                 .structure(&root, world, marker)
                 .await
+                .map(|layout| layout.parts)
         });
         cx.spawn(async move |view, cx| {
             let result = job.await;
@@ -139,7 +156,7 @@ impl Lab {
         &mut self,
         world: World,
         marker: Marker,
-        result: Result<Layout, String>,
+        result: Result<Vec<Part>, String>,
         cx: &mut Context<'_, Self>,
     ) {
         if self.layouts.world != Some(world) {
@@ -147,7 +164,7 @@ impl Lab {
         }
         self.layouts.busy = false;
         let entry = match result {
-            Ok(layout) => Entry::Ready(Arc::new(layout)),
+            Ok(parts) => Entry::Ready(Arc::from(parts)),
             Err(error) => {
                 tracing::debug!(%error, "Structure layout unavailable");
                 Entry::Failed
@@ -158,7 +175,7 @@ impl Lab {
         self.request_layouts(cx);
     }
 
-    fn ready_layouts(&self) -> Vec<(Marker, Arc<Layout>)> {
+    fn ready_layouts(&self) -> Vec<(Marker, Arc<[Part]>)> {
         self.layout_candidates()
             .into_iter()
             .filter_map(|m| self.layouts.ready(m).map(|layout| (m, layout.clone())))
@@ -190,8 +207,8 @@ impl Lab {
         }
     }
 
-    fn paint_pieces(&self, layout: &Layout, selected: Option<usize>, window: &mut Window) {
-        let pieces = layout.parts.iter().enumerate().map(|(index, part)| {
+    fn paint_pieces(&self, parts: &[Part], selected: Option<usize>, window: &mut Window) {
+        let pieces = parts.iter().enumerate().map(|(index, part)| {
             let rect = Bounds::from_corners(
                 self.camera.screen([part.min[0], part.min[2]]),
                 self.camera.screen([part.max[0] + 1, part.max[2] + 1]),
@@ -209,10 +226,10 @@ impl Lab {
         }
     }
 
-    fn badge_extent(&self, layout: &Layout) -> Option<(f32, f32)> {
+    fn badge_extent(&self, parts: &[Part]) -> Option<(f32, f32)> {
         let size = self.camera.bounds.size;
         let (width, height) = (f32::from(size.width), f32::from(size.height));
-        let (min, max) = layout_extent(layout);
+        let (min, max) = layout_extent(parts);
         let low = self.camera.screen(min) - self.camera.bounds.origin;
         let high = self.camera.screen(max) - self.camera.bounds.origin;
         let (left, top) = (f32::from(low.x), f32::from(low.y));
@@ -318,9 +335,8 @@ fn covers(part: &axlauncher_core::desktop::seed_map::Part, [x, z]: [i32; 2]) -> 
 }
 
 /// Overlapping pieces are ordered smallest first; a repeat click advances to the next.
-fn next_piece(layout: &Layout, at: [i32; 2], current: Option<usize>) -> Option<usize> {
-    let mut hits = layout
-        .parts
+fn next_piece(parts: &[Part], at: [i32; 2], current: Option<usize>) -> Option<usize> {
+    let mut hits = parts
         .iter()
         .enumerate()
         .filter(|(_, part)| covers(part, at))
@@ -351,3 +367,7 @@ fn place_badge(badges: &[Badge], x: f32, width: f32, wanted: f32, max_y: f32) ->
     candidates.sort_by(|a, b| (a - wanted).abs().total_cmp(&(b - wanted).abs()));
     candidates.first().copied().unwrap_or(wanted)
 }
+
+#[cfg(test)]
+#[path = "../../../../../tests/frontend/lab/src/lab/canvas/layouts.rs"]
+mod tests;

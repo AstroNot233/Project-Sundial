@@ -10,7 +10,7 @@ use axlauncher_core::desktop::seed_map::{
     InvalidSlice, LANES, Renderer, World,
     ores::{ORE_MIN_VERSION, OreChunk, OreKind, supports_ores},
 };
-use axlauncher_ui::{AppContext, AsyncApp, Context, WeakEntity};
+use axlauncher_ui::{AppContext, AsyncApp, Context, Task, WeakEntity};
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
     time::Duration,
@@ -53,7 +53,9 @@ impl Lab {
     async fn run_scan(scan: Scan, view: WeakEntity<Lab>, cx: &mut AsyncApp) {
         cx.background_executor().timer(SCAN_DELAY).await;
         let mut batches = scan.missing.chunks(SCAN_BATCH);
-        let mut active = true;
+        let mut active = view
+            .read_with(cx, |lab, _| lab.ores.is_current(scan.generation))
+            .unwrap_or(false);
         while active && let Some(batch) = batches.next() {
             let job = scan_batch(
                 scan.root.clone(),
@@ -105,10 +107,25 @@ pub(super) struct OreScan {
     total: usize,
     failed: bool,
     hits: Vec<Hit>,
+    task: Option<Task<()>>,
 }
 
 impl OreScan {
+    fn is_current(&self, generation: u64) -> bool {
+        self.generation == generation
+    }
+
+    fn track(&mut self, task: Task<()>) {
+        self.stop_task();
+        self.task = Some(task);
+    }
+
+    fn stop_task(&mut self) {
+        drop(self.task.take());
+    }
+
     pub fn stop(&mut self) {
+        self.stop_task();
         self.generation += 1;
         self.scanning = false;
     }
@@ -158,6 +175,9 @@ impl OreScan {
         self.processed = 0;
         self.total = missing.len();
         self.scanning = !missing.is_empty();
+        if self.scanning {
+            self.failed = false;
+        }
         missing
     }
 
@@ -171,6 +191,7 @@ impl OreScan {
                 return false;
             }
         };
+        self.failed = false;
         self.processed += cells.len();
         self.store(cells);
         self.prune(center);
@@ -309,8 +330,8 @@ impl Lab {
             missing,
             generation,
         };
-        cx.spawn(async move |view, cx| Self::run_scan(scan, view, cx).await)
-            .detach();
+        self.ores
+            .track(cx.spawn(async move |view, cx| Self::run_scan(scan, view, cx).await));
     }
 
     fn ores_scanned(
@@ -319,7 +340,7 @@ impl Lab {
         scanned: Scanned,
         cx: &mut Context<'_, Self>,
     ) -> bool {
-        if generation != self.ores.generation {
+        if !self.ores.is_current(generation) {
             return false;
         }
         cx.notify();
@@ -331,3 +352,7 @@ impl Lab {
         self.ores.scanning
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../../tests/frontend/lab/src/lab/ores/scan.rs"]
+mod tests;

@@ -131,20 +131,20 @@ impl RootView {
     }
 
     pub(super) fn navigate(&mut self, page: Page, window: &mut Window, cx: &mut Context<'_, Self>) {
-        if page == Page::Instances && self.page != page {
+        let page_changed = self.page != page;
+        if page == Page::Instances && page_changed {
             self.check_instance_directories(cx);
         }
         if (self.page == Page::Downloads) != (page == Page::Downloads) {
             self.downloads
                 .update(cx, |view, cx| view.set_visible(page == Page::Downloads, cx));
         }
-        if page == Page::Lab {
+        if page_changed && page == Page::Lab {
             self.lab
                 .update(cx, |lab, cx| lab.open(self.paths.clone(), cx));
-        } else if self.page == Page::Lab {
+        } else if page_changed && self.page == Page::Lab {
             self.lab.update(cx, |lab, cx| lab.close(cx));
         }
-        let page_changed = self.page != page;
         let content_was_open = self.content_surface_is_open();
         let discover_changed =
             page_changed && (self.page == Page::Discover || page == Page::Discover);

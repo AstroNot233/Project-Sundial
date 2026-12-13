@@ -5,16 +5,71 @@
 
 use super::Lab;
 use axlauncher_core::desktop::{
+    data::DataRoot,
     seed_history::{self as history, Completed, SavedMarker, SeedEntry, SeedHistory},
     seed_map::{Marker, versions},
 };
-use axlauncher_ui::{App, AppContext, Context, Window};
+use axlauncher_ui::{
+    AppContext, ClipboardItem, Context, NotificationType, Window, WindowExt, quiet_toast,
+};
+use std::collections::VecDeque;
 
 /// Colours offered for custom markers, matching the old seed map's swatches.
 pub(super) const MARKER_COLORS: [u32; 6] =
     [0x22C55E, 0x3B82F6, 0xEAB308, 0xEF4444, 0xA855F7, 0xF97316];
 
-use axlauncher_ui::{ClipboardItem, NotificationType, WindowExt, quiet_toast};
+type HistoryEdit = Box<dyn FnOnce(&mut SeedHistory) + Send>;
+
+struct HistoryWork {
+    root: DataRoot,
+    revision: u64,
+    edit: Option<HistoryEdit>,
+}
+
+impl HistoryWork {
+    fn run(self) -> Result<SeedHistory, history::SeedHistoryError> {
+        match self.edit {
+            Some(edit) => history::update(&self.root, edit),
+            None => history::load(&self.root),
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct HistoryQueue {
+    pending: VecDeque<HistoryWork>,
+    busy: bool,
+    revision: u64,
+}
+
+impl HistoryQueue {
+    fn take_next(&mut self) -> Option<HistoryWork> {
+        if self.busy {
+            return None;
+        }
+        let work = self.pending.pop_front()?;
+        self.busy = true;
+        Some(work)
+    }
+
+    fn push(&mut self, root: DataRoot, edit: Option<HistoryEdit>) {
+        self.revision += 1;
+        self.pending.push_back(HistoryWork {
+            root,
+            revision: self.revision,
+            edit,
+        });
+    }
+
+    fn complete(&mut self) {
+        self.busy = false;
+    }
+
+    fn is_current(&self, revision: u64) -> bool {
+        self.revision == revision
+    }
+}
+
 impl Lab {
     /// Copies `/tp` to the block; without a known height the player keeps their own Y.
     pub(super) fn copy_teleport(
@@ -30,46 +85,46 @@ impl Lab {
         window.push_notification(quiet_toast(NotificationType::Success, message, cx), cx);
     }
 
-    pub(super) fn seed_text(&self, cx: &App) -> String {
-        self.seed.read(cx).value().trim().to_owned()
-    }
-
-    pub(super) fn current_entry(&self, cx: &App) -> Option<&SeedEntry> {
-        let seed = self.seed_text(cx);
-        self.history.entries.iter().find(|entry| entry.seed == seed)
+    pub(super) fn current_entry(&self) -> Option<&SeedEntry> {
+        let seed = &self.generated_seed.as_ref()?.seed;
+        self.history
+            .entries
+            .iter()
+            .find(|entry| &entry.seed == seed)
     }
 
     pub(super) fn load_history(&mut self, cx: &mut Context<'_, Self>) {
-        let Some(root) = self.root.clone() else {
-            return;
-        };
-        let revision = self.history_revision;
-        let job = cx.background_spawn(async move { history::load(&root) });
-        cx.spawn(async move |view, cx| {
-            let loaded = job.await;
-            let update = view.update(cx, |lab, cx| lab.history_saved(revision, loaded, cx));
-            update.unwrap_or_else(|error| tracing::debug!(%error, "Seed map closed"));
-        })
-        .detach();
+        self.enqueue_history(None, cx);
     }
 
     /// Applies an edit locally at once and publishes it through the State owner.
     pub(super) fn edit_history(
         &mut self,
-        edit: impl Fn(&mut SeedHistory) + Send + Clone + 'static,
+        edit: impl Fn(&mut SeedHistory) + Send + 'static,
         cx: &mut Context<'_, Self>,
     ) {
         edit(&mut self.history);
-        self.history_revision += 1;
+        self.enqueue_history(Some(Box::new(edit)), cx);
         cx.notify();
+    }
+
+    fn enqueue_history(&mut self, edit: Option<HistoryEdit>, cx: &mut Context<'_, Self>) {
         let Some(root) = self.root.clone() else {
             return;
         };
-        let revision = self.history_revision;
-        let job = cx.background_spawn(async move { history::update(&root, edit) });
+        self.history_io.push(root, edit);
+        self.pump_history(cx);
+    }
+
+    fn pump_history(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(work) = self.history_io.take_next() else {
+            return;
+        };
+        let (root, revision) = (work.root.clone(), work.revision);
+        let job = cx.background_spawn(async move { work.run() });
         cx.spawn(async move |view, cx| {
             let saved = job.await;
-            let update = view.update(cx, |lab, cx| lab.history_saved(revision, saved, cx));
+            let update = view.update(cx, |lab, cx| lab.history_saved(&root, revision, saved, cx));
             update.unwrap_or_else(|error| tracing::debug!(%error, "Seed map closed"));
         })
         .detach();
@@ -78,38 +133,63 @@ impl Lab {
     /// A reply older than the latest local edit would roll that edit back, so it only reports errors.
     fn history_saved(
         &mut self,
+        root: &DataRoot,
         revision: u64,
         result: Result<SeedHistory, history::SeedHistoryError>,
         cx: &mut Context<'_, Self>,
     ) {
+        self.history_io.complete();
+        let same_root = self
+            .root
+            .as_ref()
+            .is_some_and(|current| current.identity() == root.identity());
         match result {
-            Ok(saved) if revision == self.history_revision => self.history = saved,
+            Ok(saved) if same_root && self.history_io.is_current(revision) => self.history = saved,
             Ok(_) => {}
-            Err(error) => {
+            Err(error) if same_root => {
                 tracing::warn!(%error, "Could not save the seed map history");
                 self.notice = Some(error.to_string());
             }
+            Err(error) => tracing::warn!(%error, "Could not save the seed map history"),
         }
+        self.pump_history(cx);
         cx.notify();
     }
 
     /// Records the generated seed at the front of the history.
-    pub(super) fn record_seed(&mut self, cx: &mut Context<'_, Self>) {
+    pub(super) fn record_generated_seed(
+        &mut self,
+        world_changed: bool,
+        cx: &mut Context<'_, Self>,
+    ) {
         let Some(&version) = self.version.read(cx).selected_value() else {
             return;
         };
-        let seed = self.seed_text(cx);
+        let seed = self.seed.read(cx).value().trim().to_owned();
+        if !world_changed
+            && self
+                .generated_seed
+                .as_ref()
+                .is_some_and(|entry| entry.seed == seed)
+        {
+            return;
+        }
         let source = self.seed_source.take().unwrap_or_default();
-        let label = self.seed_label.take();
-        let version = version.to_owned();
-        self.edit_history(
-            move |history| {
-                let mut entry = SeedEntry::new(seed.clone(), version.clone(), source);
-                entry.label.clone_from(&label);
-                history.visit(entry);
-            },
-            cx,
-        );
+        let mut entry = SeedEntry::new(seed, version.to_owned(), source);
+        entry.label = self.seed_label.take();
+        self.generated_seed = Some(entry.clone());
+        self.edit_history(move |history| history.visit(entry.clone()), cx);
+    }
+
+    pub(super) fn edit_generated_seed(
+        &mut self,
+        edit: impl Fn(&mut SeedEntry) + Send + 'static,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some(entry) = self.generated_seed.clone() else {
+            return;
+        };
+        self.edit_history(move |history| edit_seed(history, &entry, &edit), cx);
     }
 
     pub(super) fn apply_entry(
@@ -157,22 +237,21 @@ impl Lab {
         self.edit_history(|history| history.entries.clear(), cx);
     }
 
-    pub(super) fn is_completed(&self, marker: Marker, cx: &App) -> bool {
+    pub(super) fn is_completed(&self, marker: Marker) -> bool {
         let key = completed_key(marker);
-        self.current_entry(cx)
+        self.current_entry()
             .is_some_and(|entry| entry.completed.contains(&key))
     }
 
-    pub(super) fn completed_set(&self, cx: &App) -> Vec<Completed> {
-        self.current_entry(cx)
+    pub(super) fn completed_set(&self) -> Vec<Completed> {
+        self.current_entry()
             .map(|entry| entry.completed.clone())
             .unwrap_or_default()
     }
 
     pub(super) fn toggle_completed(&mut self, marker: Marker, cx: &mut Context<'_, Self>) {
-        let seed = self.seed_text(cx);
         let key = completed_key(marker);
-        self.edit_history(move |history| toggle_done(history, &seed, key), cx);
+        self.edit_generated_seed(move |entry| toggle_done(entry, key), cx);
     }
 
     pub(super) fn add_marker(
@@ -194,30 +273,30 @@ impl Lab {
             x: at[0],
             z: at[1],
         };
-        let seed = self.seed_text(cx);
         self.marker_name
             .update(cx, |field, cx| field.set_value("", window, cx));
         self.drafting = false;
+        self.edit_generated_seed(move |entry| entry.markers.push(marker.clone()), cx);
+    }
+
+    pub(super) fn remove_marker(&mut self, index: usize, cx: &mut Context<'_, Self>) {
+        let Some(entry) = self.current_entry() else {
+            return;
+        };
+        let Some(marker) = entry.markers.get(index).cloned() else {
+            return;
+        };
+        let seed = entry.seed.clone();
         self.edit_history(
-            move |history| {
-                let entry = history.entry_mut(&seed);
-                entry
-                    .into_iter()
-                    .for_each(|e| e.markers.push(marker.clone()));
-            },
+            move |history| drop_marker(history, &seed, index, &marker),
             cx,
         );
     }
 
-    pub(super) fn remove_marker(&mut self, index: usize, cx: &mut Context<'_, Self>) {
-        let seed = self.seed_text(cx);
-        self.edit_history(move |history| drop_marker(history, &seed, index), cx);
-    }
-
     /// Custom markers of the current seed in the visible dimension, with their list index.
-    pub(super) fn custom_markers(&self, cx: &App) -> Vec<(usize, SavedMarker)> {
+    pub(super) fn custom_markers(&self) -> Vec<(usize, SavedMarker)> {
         let dimension = self.dimension as i8;
-        self.current_entry(cx)
+        self.current_entry()
             .map(|entry| {
                 entry
                     .markers
@@ -231,20 +310,36 @@ impl Lab {
     }
 }
 
-fn toggle_done(history: &mut SeedHistory, seed: &str, key: Completed) {
-    let Some(entry) = history.entry_mut(seed) else {
-        return;
-    };
+fn edit_seed(history: &mut SeedHistory, seed: &SeedEntry, edit: &impl Fn(&mut SeedEntry)) {
+    if history.entry_mut(&seed.seed).is_none() {
+        history.visit(seed.clone());
+    }
+    if let Some(entry) = history.entry_mut(&seed.seed) {
+        edit(entry);
+    }
+}
+
+fn toggle_done(entry: &mut SeedEntry, key: Completed) {
     match entry.completed.iter().position(|done| *done == key) {
         Some(index) => drop(entry.completed.remove(index)),
         None => entry.completed.push(key),
     }
 }
 
-fn drop_marker(history: &mut SeedHistory, seed: &str, index: usize) {
-    let markers = history.entry_mut(seed).map(|entry| &mut entry.markers);
-    if let Some(markers) = markers.filter(|m| index < m.len()) {
-        markers.remove(index);
+fn drop_marker(history: &mut SeedHistory, seed: &str, index: usize, marker: &SavedMarker) {
+    let Some(entry) = history.entry_mut(seed) else {
+        return;
+    };
+    let index = if entry.markers.get(index) == Some(marker) {
+        Some(index)
+    } else {
+        entry
+            .markers
+            .iter()
+            .position(|candidate| candidate == marker)
+    };
+    if let Some(index) = index {
+        entry.markers.remove(index);
     }
 }
 
@@ -255,3 +350,7 @@ pub(super) fn completed_key(marker: Marker) -> Completed {
         z: marker.at[1],
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../../tests/frontend/lab/src/lab/navigation/journal.rs"]
+mod tests;

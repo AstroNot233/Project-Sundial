@@ -6,7 +6,7 @@
 use super::ores::{Hit, definition, label_key, y_range};
 use crate::i18n::tr;
 use crate::lab::Lab;
-use axlauncher_core::desktop::{seed_history::SeedHistory, seed_map::ores::OreKind};
+use axlauncher_core::desktop::{seed_history::SeedEntry, seed_map::ores::OreKind};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, AnyElement, App, AppContext, CheckboxState, Context, Entity, Label, SliderEvent,
@@ -34,10 +34,7 @@ fn range_slider(bounds: [i32; 2], value: i32, cx: &mut App) -> Entity<SliderStat
     cx.new(|_| state)
 }
 
-fn toggle_key(history: &mut SeedHistory, seed: &str, key: [i32; 4]) {
-    let Some(entry) = history.entry_mut(seed) else {
-        return;
-    };
+fn toggle_key(entry: &mut SeedEntry, key: [i32; 4]) {
     match entry.mined.iter().position(|mined| *mined == key) {
         Some(index) => drop(entry.mined.remove(index)),
         None => entry.mined.push(key),
@@ -51,15 +48,14 @@ impl Lab {
         self.filter.ensure_selection(&available);
     }
 
-    pub(in crate::lab) fn mined(&self, cx: &App) -> Vec<[i32; 4]> {
-        self.current_entry(cx)
+    pub(in crate::lab) fn mined(&self) -> Vec<[i32; 4]> {
+        self.current_entry()
             .map(|entry| entry.mined.clone())
             .unwrap_or_default()
     }
 
     pub(in crate::lab) fn toggle_mined(&mut self, hit: Hit, cx: &mut Context<'_, Self>) {
-        let seed = self.seed_text(cx);
-        self.edit_history(move |history| toggle_key(history, &seed, hit.key()), cx);
+        self.edit_generated_seed(move |entry| toggle_key(entry, hit.key()), cx);
     }
 
     pub(in crate::lab) fn toggle_ore(&mut self, kind: OreKind, cx: &mut Context<'_, Self>) {

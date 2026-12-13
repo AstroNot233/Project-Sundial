@@ -95,12 +95,12 @@ impl Lab {
         self.generate(cx);
     }
 
-    /// Keeps the spawn of the current seed; a new seed or version starts a lookup.
+    /// Keeps the spawn while the Overworld generator is unchanged.
     pub(super) fn load_spawn(&mut self, previous: Option<World>, cx: &mut Context<'_, Self>) {
         let (Some(world), Some(root)) = (self.world, self.root.clone()) else {
             return;
         };
-        if previous.is_some_and(|old| old.same_seed(world)) && self.spawn.is_some() {
+        if previous.is_some_and(|old| old.same_spawn(world)) && self.spawn.is_some() {
             return;
         }
         self.spawn = None;
@@ -120,7 +120,7 @@ impl Lab {
         found: Result<Option<[i32; 2]>, axlauncher_core::desktop::seed_map::InvalidSlice>,
         cx: &mut Context<'_, Self>,
     ) {
-        if !self.world.is_some_and(|current| current.same_seed(world)) {
+        if !self.world.is_some_and(|current| current.same_spawn(world)) {
             return;
         }
         match found {

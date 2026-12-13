@@ -4,13 +4,17 @@
 //! Reads the seed and game version from a user-selected Java world folder.
 
 use super::VERSIONS;
+use axlauncher_attributes::compat;
 use axlauncher_storage::ManagedFile;
 use flate2::read::{GzDecoder, ZlibDecoder};
 use serde::{Deserialize, de::DeserializeOwned};
 use std::{
+    fs::File,
     io::{self, Read},
     path::Path,
 };
+
+const MAX_METADATA_BYTES: u64 = 16 * 1024 * 1024;
 
 /// What a world folder tells the seed map.
 #[derive(Debug, PartialEq, Eq)]
@@ -86,19 +90,38 @@ struct SplitSettings {
     data: Seeded,
 }
 
-fn decompress(raw: &[u8]) -> io::Result<Vec<u8>> {
+fn read_metadata(input: impl Read, limit: u64) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    match raw {
-        [0x1f, 0x8b, ..] => GzDecoder::new(raw).read_to_end(&mut bytes)?,
-        [0x78, ..] => ZlibDecoder::new(raw).read_to_end(&mut bytes)?,
-        _ => return Ok(raw.to_vec()),
-    };
+    input.take(limit + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "World metadata exceeds the size limit",
+        ));
+    }
     Ok(bytes)
 }
 
+fn decompress(raw: &[u8], limit: u64) -> io::Result<Vec<u8>> {
+    match raw {
+        [0x1f, 0x8b, ..] => read_metadata(GzDecoder::new(raw), limit),
+        [0x78, ..] => read_metadata(ZlibDecoder::new(raw), limit),
+        _ => read_metadata(raw, limit),
+    }
+}
+
 fn read_nbt<T: DeserializeOwned>(path: &Path) -> io::Result<T> {
-    let bytes = decompress(&std::fs::read(path)?)?;
+    let raw = read_metadata(File::open(path)?, MAX_METADATA_BYTES)?;
+    let bytes = decompress(&raw, MAX_METADATA_BYTES)?;
     fastnbt::from_bytes(&bytes).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+}
+
+#[compat(
+    reason = "Java 1.15 and earlier world metadata stores the seed in RandomSeed",
+    remove_when = "World import support for Java 1.15 and earlier is removed"
+)]
+fn legacy_seed(data: &LevelData) -> Option<i64> {
+    data.random_seed
 }
 
 /// Recent snapshots move world generation settings into their own file.
@@ -134,7 +157,7 @@ pub fn read_world(folder: &Path) -> io::Result<ImportedWorld> {
         .settings
         .as_ref()
         .and_then(|settings| settings.seed)
-        .or(data.random_seed);
+        .or_else(|| legacy_seed(&data));
     let seed = match seed {
         Some(seed) => seed,
         None => split_seed(folder)?

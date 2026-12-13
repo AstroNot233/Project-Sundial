@@ -19,6 +19,7 @@ use axlauncher_core::desktop::{
 };
 use axlauncher_ui::{
     AppContext, Bounds, Context, Entity, EventEmitter, FocusHandle, Pixels, Point, RenderImage,
+    Task,
 };
 use raster::{Camera, ChunkFaces};
 use std::{
@@ -53,6 +54,7 @@ pub(super) struct Fly {
     textures: Option<Arc<Textures>>,
     chunks: HashMap<[i32; 2], Loaded>,
     loading: Option<[i32; 2]>,
+    chunk_task: Option<Task<()>>,
     failed: Option<[i32; 2]>,
     generation: u64,
     camera: Camera,
@@ -148,6 +150,7 @@ impl Fly {
             textures: None,
             chunks: HashMap::new(),
             loading: None,
+            chunk_task: None,
             failed: None,
             generation: 0,
             camera: Camera {
@@ -215,12 +218,11 @@ impl Fly {
         self.loading = Some(next);
         let generation = self.generation;
         let job = cx.background_spawn(generate(self.root.clone(), self.world, next, textures));
-        cx.spawn(async move |view, cx| {
+        self.chunk_task = Some(cx.spawn(async move |view, cx| {
             let generated = job.await;
             let update = view.update(cx, |fly, cx| fly.generated(generation, next, generated, cx));
             update.unwrap_or_else(|error| tracing::debug!(%error, "Underground view closed"));
-        })
-        .detach();
+        }));
         cx.notify();
     }
 

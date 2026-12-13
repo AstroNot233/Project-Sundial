@@ -58,3 +58,22 @@ fn a_world_without_a_seed_is_rejected() {
     let error = read_world(folder.path()).unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::InvalidData);
 }
+
+#[test]
+fn metadata_limits_apply_before_and_after_decompression() {
+    let raw = [0_u8; 65];
+    assert_eq!(read_metadata(raw.as_slice(), 65).unwrap(), raw);
+    assert_eq!(
+        read_metadata(raw.as_slice(), 64).unwrap_err().kind(),
+        io::ErrorKind::InvalidData
+    );
+
+    let mut gzip = GzEncoder::new(Vec::new(), Compression::default());
+    gzip.write_all(&raw).unwrap();
+    let compressed = gzip.finish().unwrap();
+    assert_eq!(decompress(&compressed, 65).unwrap(), raw);
+    assert_eq!(
+        decompress(&compressed, 64).unwrap_err().kind(),
+        io::ErrorKind::InvalidData
+    );
+}

@@ -939,12 +939,14 @@ version = "0.1.0"
 dependencies = [
  "axlauncher_core",
  "axlauncher_i18n",
+ "axlauncher_storage",
  "axlauncher_ui",
  "fastrand",
  "gpui-pre",
  "image",
  "serde",
  "serde_json",
+ "tempfile",
  "tracing",
 ]
 
@@ -1198,6 +1200,7 @@ dependencies = [
 name = "axlauncher_seed_map"
 version = "0.1.0"
 dependencies = [
+ "axlauncher_attributes",
  "axlauncher_storage",
  "axlauncher_worker",
  "fastnbt",

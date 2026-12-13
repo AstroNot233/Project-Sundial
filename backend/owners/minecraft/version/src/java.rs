@@ -1,7 +1,6 @@
 use axlauncher_spi::mc_version::{JavaVersion, JavaVersionKind, JavaVersionParser};
 
 /// Classifies a Mojang catalog entry without changing its ID.
-#[axlauncher_attributes::compat_scope]
 pub fn classify_java<'input>(
     id: &'input str,
     manifest_type: Option<&str>,
@@ -12,19 +11,22 @@ pub fn classify_java<'input>(
             .map_or(JavaVersionKind::Snapshot, |(_, development)| {
                 development.kind
             }),
-        #[compat(
-            reason = "Pre-1.0 Minecraft Beta entries use catalog type old_beta in Mojang version manifests",
-            remove_when = "Pre-1.0 Minecraft Beta catalog support is dropped"
-        )]
-        "old_beta" => JavaVersionKind::OldBeta,
-        #[compat(
-            reason = "Pre-1.0 Minecraft Alpha entries use catalog type old_alpha in Mojang version manifests",
-            remove_when = "Pre-1.0 Minecraft Alpha catalog support is dropped"
-        )]
-        "old_alpha" => JavaVersionKind::OldAlpha,
-        _ => return None,
+        historical => historical_catalog_kind(historical)?,
     };
     Some(JavaVersion::new(id, kind))
+}
+
+#[axlauncher_attributes::compat(
+    reason = "Pre-1.0 Mojang version manifests identify historical catalog entries with old_ types",
+    remove_when = "Pre-1.0 Minecraft catalog support is dropped"
+)]
+fn historical_catalog_kind(manifest_type: &str) -> Option<JavaVersionKind> {
+    [
+        ("old_beta", JavaVersionKind::OldBeta),
+        ("old_alpha", JavaVersionKind::OldAlpha),
+    ]
+    .into_iter()
+    .find_map(|(tag, kind)| (tag == manifest_type).then_some(kind))
 }
 
 /// The same built-in classifier when a caller explicitly composes SPI parsers.

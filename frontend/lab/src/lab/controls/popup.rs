@@ -42,8 +42,8 @@ impl Lab {
             .min_by(|a, b| distance(a).total_cmp(&distance(b)))
     }
 
-    fn custom_at(&self, at: Point<Pixels>, cx: &axlauncher_ui::App) -> Option<(usize, [i32; 2])> {
-        self.custom_markers(cx)
+    fn custom_at(&self, at: Point<Pixels>) -> Option<(usize, [i32; 2])> {
+        self.custom_markers()
             .into_iter()
             .find_map(|(index, marker)| {
                 let delta = self.camera.screen([marker.x, marker.z]) - at;
@@ -65,7 +65,7 @@ impl Lab {
         if self.chrome.measuring {
             self.measure(world);
         }
-        if let Some((index, position)) = self.custom_at(at, cx) {
+        if let Some((index, position)) = self.custom_at(at) {
             self.pin = Some(position);
             self.pick = Pick::Custom(index);
             return;
@@ -146,7 +146,7 @@ impl Lab {
             Pick::Ore(hit) => (Self::ore_title(hit, cx), None),
             Pick::Custom(index) => {
                 let name = self
-                    .current_entry(cx)
+                    .current_entry()
                     .and_then(|entry| entry.markers.get(index))
                     .map(|marker| marker.name.clone());
                 (name.unwrap_or_default(), None)
