@@ -3,9 +3,6 @@
 
 //! The pack one export writes from its selected files and their identities.
 
-use std::collections::BTreeMap;
-
-use axlauncher_content_index::Sha1;
 use axlauncher_modpack::export::{CurseForgeIds, ExportFile, ExportPack, ModrinthFile};
 use axlauncher_spi::LoaderKind;
 use axlauncher_storage::DataDir;
@@ -48,7 +45,6 @@ pub(super) fn pack(
     request: &ModpackExportRequest,
     files: &[Candidate],
     identities: &[Option<Identity>],
-    downloads: &BTreeMap<Sha1, ModrinthFile>,
     warnings: &mut Vec<String>,
 ) -> Result<ExportPack, ModpackExportError> {
     let game = request
@@ -63,7 +59,7 @@ pub(super) fn pack(
     let mut unlisted = 0;
     let mut export_files = Vec::with_capacity(files.len());
     for (file, identity) in files.iter().zip(identities) {
-        let (modrinth, curseforge) = references(request.format, identity.as_ref(), downloads);
+        let (modrinth, curseforge) = references(request.format, identity.as_ref());
         if modrinth.is_none() && curseforge.is_none() {
             unlisted += 1;
         }
@@ -93,13 +89,12 @@ fn unlisted_warning(unlisted: usize) -> Option<String> {
 fn references(
     format: ModpackExportFormat,
     identity: Option<&Identity>,
-    downloads: &BTreeMap<Sha1, ModrinthFile>,
 ) -> (Option<ModrinthFile>, Option<CurseForgeIds>) {
     let Some(identity) = identity else {
         return (None, None);
     };
     match format {
-        ModpackExportFormat::Modrinth => (downloads.get(&identity.sha1).cloned(), None),
+        ModpackExportFormat::Modrinth => (identity.modrinth.clone(), None),
         ModpackExportFormat::CurseForge => (None, identity.curseforge),
     }
 }

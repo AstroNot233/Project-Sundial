@@ -454,7 +454,7 @@
   "instance-export.format-modrinth": "Modrinth (.mrpack)",
   "instance-export.format-curseforge": "CurseForge (.zip)",
   "instance-export.format-hint": "Files a catalog already identifies are referenced by the pack; every other selected file is stored inside it.",
-  "instance-export.sources": "{referenced} files can be referenced from {catalog} · {bundled} files will be stored in the pack",
+  "instance-export.sources": "{referenced} files will be referenced from {catalog} · {bundled} files will be stored in the pack",
   "instance-export.warnings": "Export finished with {count} warnings",
   "instance-export.cancelled": "Export cancelled",
   "instance-export.confirm": "Export…",

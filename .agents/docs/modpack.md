@@ -314,16 +314,16 @@ hashing or network work.
 instance content once, then reads a snapshot: the walked tree, sorted by the
 category rules in `export/categories.rs`, with each file's sources taken from
 the content cache and content index. The export call writes exactly the chosen
-paths. Neither call hashes files or searches a catalog:
+paths. Neither call hashes files or makes a network request:
 
 - A cached SHA-1 counts only while the file's size and modification time match
   its content cache row. A changed file is bundled, never listed by a stale
   identity.
-- A CurseForge export is fully local. The content index records project and file
-  IDs, and the pack lock covers files a pack installed.
-- A Modrinth export reads the known version records in batches, because the
-  index stores neither the CDN URL nor SHA-512. A failed read fails the export
-  instead of silently bundling the files.
+- A CurseForge entry takes its project and file IDs from the content index, or
+  from the pack lock for files a pack installed.
+- A Modrinth entry takes the CDN URL and SHA-512 from the version files the
+  refresh stored beside each version record (`version_file`). A file without a
+  Modrinth-hosted URL and both digests is bundled.
 
 | Instance file | Standard `.mrpack` | CurseForge `.zip` |
 | --- | --- | --- |

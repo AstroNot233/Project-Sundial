@@ -454,7 +454,7 @@
   "instance-export.format-modrinth": "Modrinth（.mrpack）",
   "instance-export.format-curseforge": "CurseForge（.zip）",
   "instance-export.format-hint": "已被平台识别的文件以引用方式写入整合包，其余选中的文件直接打包进去。",
-  "instance-export.sources": "{referenced} 个文件可从 {catalog} 引用 · {bundled} 个文件将直接打包",
+  "instance-export.sources": "{referenced} 个文件将从 {catalog} 引用 · {bundled} 个文件将直接打包",
   "instance-export.warnings": "导出完成，但有 {count} 条警告",
   "instance-export.cancelled": "已取消导出",
   "instance-export.confirm": "导出…",

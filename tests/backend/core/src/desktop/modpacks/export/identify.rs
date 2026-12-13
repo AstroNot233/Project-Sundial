@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use axlauncher_spi::modrinth::{VersionFile, VersionHashes, VersionType};
+use axlauncher_content_index::FileRecord;
 
 use super::*;
 
@@ -9,77 +9,47 @@ const SHA1: &str = "a9993e364706816aba3e25717850c26c9cd0d89d";
 const OTHER: &str = "0000000000000000000000000000000000000001";
 const SHA512: &str = "DDAF35A193617ABACC417349AE20413112E6FA4E89A97EA20A9EEEE64B55D39A\
 2192992A274FC1A836BA3C23A3FEEBBD454D4423643CE80E2A9AC94FA54CA49F";
+const CDN: &str = "https://cdn.modrinth.com/data/project/versions/version/a.jar";
 
-fn file(sha1: &str, url: &str) -> VersionFile {
-    VersionFile {
-        filename: "a.jar".into(),
-        url: url.into(),
-        size: 3,
-        primary: true,
-        file_type: None,
-        hashes: VersionHashes {
-            sha1: Some(sha1.into()),
-            sha512: Some(SHA512.into()),
-        },
+fn matched(sha1: &str, sha512: Option<&str>, url: Option<&str>) -> CatalogMatch {
+    CatalogMatch {
+        project: ProjectRef::new(Platform::Modrinth, "project"),
+        version: VersionRef::new(Platform::Modrinth, "version"),
+        file: Some(FileRecord {
+            sha1: sha1.parse().unwrap(),
+            sha512: sha512.map(str::to_owned),
+            url: url.map(str::to_owned),
+        }),
     }
 }
 
-fn version(files: Vec<VersionFile>) -> Version {
-    Version {
-        id: "version".into(),
-        project_id: "project".into(),
-        name: "1.0".into(),
-        version_number: "1.0".into(),
-        version_type: VersionType::Release,
-        date_published: "2026-01-01T00:00:00Z".into(),
-        game_versions: vec!["1.21.1".into()],
-        loaders: vec!["fabric".into()],
-        files,
-        changelog: None,
-        changelog_url: None,
-        author_id: None,
-        status: None,
-        featured: None,
-        downloads: None,
-        dependencies: Vec::new(),
-    }
+fn sha1() -> Sha1 {
+    SHA1.parse().unwrap()
 }
 
 #[test]
-fn a_modrinth_entry_takes_the_cdn_file_whose_digest_matches() {
-    let cdn = "https://cdn.modrinth.com/data/project/versions/version/a.jar";
-    let versions = [version(vec![
-        file(
-            OTHER,
-            "https://cdn.modrinth.com/data/project/versions/version/b.jar",
-        ),
-        file(SHA1, cdn),
-    ])];
-    let listed = modrinth_file(&versions, &SHA1.parse().unwrap()).unwrap();
+fn a_cached_modrinth_file_becomes_a_manifest_entry() {
+    let listed = modrinth_file(&matched(SHA1, Some(SHA512), Some(CDN)), &sha1()).unwrap();
     assert_eq!(listed.sha1, SHA1);
     assert_eq!(listed.sha512, SHA512.to_ascii_lowercase());
-    assert_eq!(listed.downloads, [Url::parse(cdn).unwrap()]);
+    assert_eq!(listed.downloads, [Url::parse(CDN).unwrap()]);
 }
 
 #[test]
-fn a_file_outside_the_modrinth_hosts_is_not_listed() {
-    let versions = [version(vec![file(SHA1, "https://example.com/a.jar")])];
-    assert!(modrinth_file(&versions, &SHA1.parse().unwrap()).is_none());
-}
-
-#[test]
-fn a_selection_without_modrinth_identities_reads_no_catalog() {
-    let identities = [
-        None,
-        Some(Identity {
-            sha1: SHA1.parse().unwrap(),
-            modrinth: None,
-            curseforge: Some(CurseForgeIds {
-                project: 1,
-                file: 2,
-            }),
-        }),
+fn an_entry_needs_the_same_digest_both_digests_and_a_modrinth_host() {
+    let cases = [
+        matched(OTHER, Some(SHA512), Some(CDN)),
+        matched(SHA1, None, Some(CDN)),
+        matched(SHA1, Some("abc"), Some(CDN)),
+        matched(SHA1, Some(SHA512), None),
+        matched(SHA1, Some(SHA512), Some("https://example.com/a.jar")),
     ];
-    let files = modrinth_files(&identities, &Cancellation::default()).unwrap();
-    assert!(files.is_empty());
+    for case in cases {
+        assert!(modrinth_file(&case, &sha1()).is_none(), "{case:?}");
+    }
+    let without_file = CatalogMatch {
+        file: None,
+        ..matched(SHA1, Some(SHA512), Some(CDN))
+    };
+    assert!(modrinth_file(&without_file, &sha1()).is_none());
 }

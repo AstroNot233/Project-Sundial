@@ -87,6 +87,25 @@ fn a_snapshot_reports_sources_from_the_last_refresh_only() {
 }
 
 #[test]
+fn a_modrinth_source_comes_from_the_cached_version_file() {
+    let fixture = Fixture::new(&FILES);
+    fixture.refresh_as_modrinth("mods/a.jar");
+    let snapshot = fixture.snapshot();
+    let file = snapshot
+        .files
+        .iter()
+        .find(|file| file.path == "mods/a.jar")
+        .unwrap();
+    assert_eq!(
+        file.sources,
+        ExportSources {
+            modrinth: true,
+            curseforge: false,
+        }
+    );
+}
+
+#[test]
 fn a_snapshot_refuses_an_instance_whose_profile_vanished() {
     let fixture = Fixture::new(&FILES);
     let instance = fixture.instance();

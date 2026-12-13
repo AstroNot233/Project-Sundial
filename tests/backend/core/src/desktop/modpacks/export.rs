@@ -6,8 +6,8 @@ use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 
 use axlauncher_content_index::{
-    Cache, CacheRow, Channel, ContentIndex, ContentPath, FileStamp, Lookup, VersionRecord,
-    hash_file, unix_nanos,
+    Cache, CacheRow, Channel, ContentIndex, ContentPath, FileRecord, FileStamp, Lookup, Sha1,
+    VersionRecord, hash_file, unix_nanos,
 };
 use axlauncher_domain::content::{Platform, ProjectRef, VersionRef};
 use axlauncher_modpack::{ModpackPlugin, PackSource};
@@ -25,6 +25,8 @@ use crate::desktop::instance_model::{Instance, InstanceRoot};
 
 /// Keeps a seeded cache row outside the content cache's racy window.
 const CACHE_LAG_NS: i64 = 10_000_000_000;
+const SHA512: &str = "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f";
+const MODRINTH_CDN: &str = "https://cdn.modrinth.com/data/project/versions/version/a.jar";
 
 struct Fixture {
     client: ModpackClient,
@@ -121,6 +123,31 @@ impl Fixture {
 
     /// Records what a content refresh leaves behind for one CurseForge file.
     fn refresh_as_curseforge(&self, name: &str, project: u32, file: u32) {
+        let version = VersionRef::new(Platform::CurseForge, file);
+        let project = ProjectRef::new(Platform::CurseForge, project);
+        self.refresh_as(name, version, project, |_| Vec::new());
+    }
+
+    /// Records what a content refresh leaves behind for one Modrinth file.
+    fn refresh_as_modrinth(&self, name: &str) {
+        let version = VersionRef::new(Platform::Modrinth, "version");
+        let project = ProjectRef::new(Platform::Modrinth, "project");
+        self.refresh_as(name, version, project, |sha1| {
+            vec![FileRecord {
+                sha1,
+                sha512: Some(SHA512.into()),
+                url: Some(MODRINTH_CDN.into()),
+            }]
+        });
+    }
+
+    fn refresh_as(
+        &self,
+        name: &str,
+        version: VersionRef,
+        project: ProjectRef,
+        files: impl FnOnce(Sha1) -> Vec<FileRecord>,
+    ) {
         let path = self.directory.join(name);
         let metadata = fs::metadata(&path).unwrap();
         let mtime_ns = metadata.modified().ok().and_then(unix_nanos).unwrap();
@@ -139,9 +166,10 @@ impl Fixture {
         Cache::default()
             .save(&cache, &rows, mtime_ns + CACHE_LAG_NS, false)
             .unwrap();
-        let version = VersionRecord {
-            reference: VersionRef::new(Platform::CurseForge, file),
-            project: ProjectRef::new(Platform::CurseForge, project),
+        let platform = version.platform().unwrap();
+        let record = VersionRecord {
+            reference: version,
+            project,
             label: "1.0".into(),
             channel: Channel::Release,
             published_at: 1,
@@ -150,16 +178,16 @@ impl Fixture {
             loaders: vec!["fabric".into()],
             game_versions: vec!["1.21.1".into()],
             dependencies: Vec::new(),
-            files: Vec::new(),
+            files: files(sha1.clone()),
         };
         let lookup = Lookup {
             sha1,
-            platform: Platform::CurseForge,
-            version: Some(version.reference.clone()),
+            platform,
+            version: Some(record.reference.clone()),
         };
         let index = ContentIndex::new(&self.data);
         let session = index.session().unwrap();
-        session.store(&[version], &[], &[lookup], &[]).unwrap();
+        session.store(&[record], &[], &[lookup], &[]).unwrap();
     }
 }
 
@@ -284,6 +312,23 @@ fn a_curseforge_export_lists_files_the_content_index_identifies() {
     assert!(names.contains(&"overrides/config/x.txt".to_owned()));
     let pack = ModpackPlugin::builtin().inspect(&result.path).unwrap();
     assert_eq!(pack.source(), PackSource::CurseForge);
+}
+
+#[test]
+fn a_modrinth_export_lists_files_from_the_content_index_alone() {
+    let fixture = Fixture::new(&FILES);
+    fixture.refresh_as_modrinth("mods/a.jar");
+    let result = fixture
+        .export(ModpackExportFormat::Modrinth, &SELECTED)
+        .unwrap();
+    assert_eq!(result.listed, 1);
+    let index = manifest(&result.path, "modrinth.index.json");
+    let file = &index["files"][0];
+    assert_eq!(file["path"], "mods/a.jar");
+    assert_eq!(file["downloads"][0], MODRINTH_CDN);
+    assert_eq!(file["hashes"]["sha512"], SHA512);
+    assert_eq!(file["fileSize"], 1);
+    assert!(!entries(&result.path).contains(&"overrides/mods/a.jar".to_owned()));
 }
 
 #[test]

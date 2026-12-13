@@ -5,8 +5,8 @@
 //!
 //! The caller first reads a [`ModpackExportSnapshot`] after a content refresh,
 //! lets the user choose files, then exports exactly that selection. Catalog
-//! identity comes from the content index, so neither step reads file bytes to
-//! hash them or searches a catalog.
+//! identity, including each listed file's download and digests, comes from the
+//! content index, so neither step hashes files or makes a network request.
 
 use std::collections::BTreeSet;
 use std::num::NonZeroU16;
@@ -171,8 +171,6 @@ pub enum ModpackExportError {
     InstanceChanged,
     #[error("The export could not be prepared: {0}")]
     Preparation(String),
-    #[error("Modrinth download links could not be read: {0}")]
-    Catalog(String),
     #[error(transparent)]
     Pack(#[from] pack_export::ExportError),
 }
@@ -274,17 +272,7 @@ fn run(
     let mut warnings = selection_warnings(&selection);
     reporter.sample(ModpackExportStage::Identifying, 0, selection.files.len());
     let identities = assemble::identities(data, &content, &selection.files, &mut warnings);
-    let downloads = match request.format {
-        ModpackExportFormat::Modrinth => identify::modrinth_files(&identities, signal)?,
-        ModpackExportFormat::CurseForge => std::collections::BTreeMap::new(),
-    };
-    let pack = assemble::pack(
-        request,
-        &selection.files,
-        &identities,
-        &downloads,
-        &mut warnings,
-    )?;
+    let pack = assemble::pack(request, &selection.files, &identities, &mut warnings)?;
     reporter.sample(ModpackExportStage::Writing, 0, pack.files.len());
     let report = publish::write(
         data,

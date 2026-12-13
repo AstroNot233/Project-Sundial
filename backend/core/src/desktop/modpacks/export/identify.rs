@@ -3,10 +3,10 @@
 
 //! The catalog identity of the files a pack carries, read from the content index.
 //!
-//! A content refresh keeps each instance's digests and catalog matches current,
-//! so an export reuses them instead of reading files or searching catalogs.
+//! A content refresh keeps each instance's digests, catalog matches and the
+//! matched version files current, so an export reuses them instead of reading
+//! files or asking a catalog.
 
-use std::collections::{BTreeMap, BTreeSet};
 use std::time::SystemTime;
 
 use axlauncher_content_index::{
@@ -15,21 +15,19 @@ use axlauncher_content_index::{
 use axlauncher_domain::content::{Platform, ProjectRef, VersionRef};
 use axlauncher_domain::pack::{PackLock, PackPath};
 use axlauncher_download_spi::PackOrigins;
-use axlauncher_modpack::export::{CurseForgeIds, ExportError, ModrinthFile};
-use axlauncher_scheduler_backend::Cancellation;
-use axlauncher_spi::modrinth::{Version, VersionId};
+use axlauncher_modpack::export::{CurseForgeIds, ModrinthFile};
 use axlauncher_storage::DataDir;
 use url::Url;
 
-use super::ModpackExportError;
 use crate::desktop::content::ContentInstance;
-use crate::desktop::content_catalog::modrinth_service::DesktopModrinth;
+
+/// The hexadecimal length of a SHA-512 digest.
+const SHA512_DIGITS: usize = 128;
 
 /// The cached catalog references of one instance file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Identity {
-    pub(super) sha1: Sha1,
-    pub(super) modrinth: Option<VersionRef>,
+    pub(super) modrinth: Option<ModrinthFile>,
     pub(super) curseforge: Option<CurseForgeIds>,
 }
 
@@ -108,24 +106,21 @@ impl LocalSources {
         sha1: Sha1,
         matched: ProviderMatches,
     ) -> Option<Identity> {
-        let locked = file.path.and_then(|path| self.locked(path, &sha1));
-        let from_lock = |platform| {
-            locked
-                .clone()
-                .filter(|(project, _)| project.platform() == Some(platform))
-                .map(|(project, version)| CatalogMatch {
-                    project,
-                    version,
-                    file: None,
-                })
-        };
-        let modrinth = matched.modrinth.or_else(|| from_lock(Platform::Modrinth));
-        let curseforge = matched
-            .curseforge
-            .or_else(|| from_lock(Platform::CurseForge));
+        let locked = file
+            .path
+            .and_then(|path| self.locked(path, &sha1))
+            .filter(|(project, _)| project.platform() == Some(Platform::CurseForge))
+            .map(|(project, version)| CatalogMatch {
+                project,
+                version,
+                file: None,
+            });
+        let curseforge = matched.curseforge.or(locked);
         let identity = Identity {
-            sha1,
-            modrinth: modrinth.map(|matched| matched.version),
+            modrinth: matched
+                .modrinth
+                .as_ref()
+                .and_then(|matched| modrinth_file(matched, &sha1)),
             curseforge: curseforge.as_ref().and_then(curseforge_ids),
         };
         (identity.modrinth.is_some() || identity.curseforge.is_some()).then_some(identity)
@@ -147,71 +142,20 @@ fn curseforge_ids(matched: &CatalogMatch) -> Option<CurseForgeIds> {
     })
 }
 
-/// Reads the download and SHA-512 of every Modrinth version file a pack lists.
-pub(super) fn modrinth_files(
-    identities: &[Option<Identity>],
-    stop: &Cancellation,
-) -> Result<BTreeMap<Sha1, ModrinthFile>, ModpackExportError> {
-    let wanted: BTreeMap<Sha1, &str> = identities
-        .iter()
-        .flatten()
-        .filter_map(|identity| Some((identity.sha1.clone(), identity.modrinth.as_ref()?.id())))
-        .collect();
-    if wanted.is_empty() {
-        return Ok(BTreeMap::new());
-    }
-    let ids: Vec<VersionId> = wanted
-        .values()
-        .copied()
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .filter_map(|id| VersionId::new(id).ok())
-        .collect();
-    let versions = read_versions(ids, stop)?;
-    Ok(wanted
-        .keys()
-        .filter_map(|sha1| Some((sha1.clone(), modrinth_file(&versions, sha1)?)))
-        .collect())
-}
-
-fn read_versions(
-    ids: Vec<VersionId>,
-    stop: &Cancellation,
-) -> Result<Vec<Version>, ModpackExportError> {
-    let stop = stop.clone();
-    let read = crate::desktop::on_current_runtime(async move {
-        tokio::select! {
-            biased;
-            () = stop.cancelled() => None,
-            versions = DesktopModrinth.get_versions_batched(&ids) => Some(versions),
-        }
+/// The Modrinth manifest entry for a cached version file, when it can name one.
+///
+/// A `.mrpack` entry needs both digests and a Modrinth-hosted download.
+fn modrinth_file(matched: &CatalogMatch, sha1: &Sha1) -> Option<ModrinthFile> {
+    let file = matched.file.as_ref().filter(|file| &file.sha1 == sha1)?;
+    let url = Url::parse(file.url.as_deref()?).ok()?;
+    let sha512 = file.sha512.as_deref()?;
+    let valid =
+        sha512.len() == SHA512_DIGITS && sha512.bytes().all(|byte| byte.is_ascii_hexdigit());
+    (valid && PackOrigins::Modrinth.allows(&url, false)).then(|| ModrinthFile {
+        sha1: sha1.as_str().to_owned(),
+        sha512: sha512.to_ascii_lowercase(),
+        downloads: vec![url],
     })
-    .map_err(|error| ModpackExportError::Catalog(error.to_string()))?;
-    match read {
-        None => Err(ExportError::Cancelled.into()),
-        Some(Ok(versions)) => Ok(versions),
-        Some(Err(error)) => Err(ModpackExportError::Catalog(error.to_string())),
-    }
-}
-
-fn modrinth_file(versions: &[Version], sha1: &Sha1) -> Option<ModrinthFile> {
-    versions
-        .iter()
-        .flat_map(|version| &version.files)
-        .find_map(|file| {
-            let matches = file
-                .hashes
-                .sha1
-                .as_deref()
-                .is_some_and(|hash| hash.eq_ignore_ascii_case(sha1.as_str()));
-            let url = Url::parse(&file.url).ok()?;
-            let sha512 = file.hashes.sha512.clone()?;
-            (matches && PackOrigins::Modrinth.allows(&url, false)).then(|| ModrinthFile {
-                sha1: sha1.as_str().to_owned(),
-                sha512: sha512.to_ascii_lowercase(),
-                downloads: vec![url],
-            })
-        })
 }
 
 #[cfg(test)]
