@@ -303,7 +303,8 @@ impl DiagnosticDirectory {
     pub fn walk(&self) -> io::Result<InstanceTree> {
         let mut tree = InstanceTree::default();
         self.walk_into("", 0, &mut tree)?;
-        tree.paths.sort_unstable();
+        tree.files
+            .sort_unstable_by(|left, right| left.path.cmp(&right.path));
         Ok(tree)
     }
 
@@ -357,8 +358,15 @@ fn record_file(
     relative: &str,
     tree: &mut InstanceTree,
 ) {
-    match directory.file(Path::new(name)) {
-        Ok(_) => tree.paths.push(relative.to_owned()),
+    let metadata = directory
+        .file(Path::new(name))
+        .and_then(|file| file.metadata());
+    match metadata {
+        Ok(metadata) => tree.files.push(TreeFile {
+            path: relative.to_owned(),
+            size: metadata.len(),
+            modified: metadata.modified().ok(),
+        }),
         Err(_) => tree.skipped += 1,
     }
 }
@@ -366,9 +374,18 @@ fn record_file(
 /// Every file below a pinned directory that a pack can name.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct InstanceTree {
-    pub paths: Vec<String>,
+    pub files: Vec<TreeFile>,
     /// Linked, special, unnamed or too deeply nested entries.
     pub skipped: usize,
+}
+
+/// One regular file a walk found, with the metadata a content cache stamp compares.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TreeFile {
+    /// The slash-separated name relative to the walked directory.
+    pub path: String,
+    pub size: u64,
+    pub modified: Option<std::time::SystemTime>,
 }
 
 const MAX_TREE_DEPTH: usize = 64;

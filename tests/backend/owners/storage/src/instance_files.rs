@@ -67,15 +67,16 @@ fn walking_a_directory_lists_regular_files_in_order() {
         .unwrap()
         .walk()
         .unwrap();
+    let paths: Vec<&str> = tree.files.iter().map(|file| file.path.as_str()).collect();
     assert_eq!(
-        tree.paths,
-        vec![
-            "config/options.txt".to_owned(),
-            "mods/b.jar".to_owned(),
-            "mods/nested/a.jar".to_owned(),
-        ]
+        paths,
+        ["config/options.txt", "mods/b.jar", "mods/nested/a.jar"]
     );
     assert_eq!(tree.skipped, 0);
+    let written = fs::metadata(instance.join("mods/b.jar")).unwrap();
+    let walked = &tree.files[1];
+    assert_eq!(walked.size, 1);
+    assert_eq!(walked.modified, written.modified().ok());
 }
 
 #[cfg(unix)]
@@ -93,6 +94,6 @@ fn walking_a_directory_skips_links_and_unnamed_entries() {
         .unwrap()
         .walk()
         .unwrap();
-    assert!(tree.paths.is_empty());
+    assert!(tree.files.is_empty());
     assert_eq!(tree.skipped, 3);
 }

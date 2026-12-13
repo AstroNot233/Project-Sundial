@@ -48,12 +48,12 @@ const LAUNCHER_FILES: [&str; 4] = [
 /// Splits one walked tree into the files a pack carries.
 pub(super) fn candidates(tree: InstanceTree, include_player_data: bool) -> Selection {
     let mut selection = Selection {
-        files: Vec::with_capacity(tree.paths.len()),
+        files: Vec::with_capacity(tree.files.len()),
         skipped: tree.skipped,
         duplicates: 0,
     };
-    let mut parsed = Vec::with_capacity(tree.paths.len());
-    for path in tree.paths {
+    let mut parsed = Vec::with_capacity(tree.files.len());
+    for path in tree.files.into_iter().map(|file| file.path) {
         if excluded(&path, include_player_data) {
             continue;
         }
