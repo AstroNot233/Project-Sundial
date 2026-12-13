@@ -409,7 +409,7 @@
   "instance-export.refresh-resolving": "正在匹配资源来源（{done}/{total}）…",
   "instance-export.refresh-finishing": "正在保存刷新结果…",
   "instance-export.refresh-hint": "导出前只刷新一次内容列表并沿用其结果，没有变化的文件不会被重新读取。",
-  "instance-export.refresh-incomplete": "内容刷新没有完成，来源信息取自上一次完成的刷新。",
+  "instance-export.refresh-incomplete": "目录来源可能不完整。导出使用缓存中已确认的来源。",
   "instance-export.reading": "正在列出实例文件…",
   "instance-export.load-failed": "无法列出实例文件",
   "instance-export.retry": "重试",

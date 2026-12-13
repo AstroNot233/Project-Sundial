@@ -136,10 +136,12 @@ impl ExportDialog {
     }
 
     fn package_notes(&self, snapshot: &ModpackExportSnapshot, cx: &Context<'_, Self>) -> Vec<Div> {
-        self.refresh_note
-            .iter()
-            .chain(&snapshot.warnings)
-            .map(|note| cart_note(note.clone(), NoteTone::Danger, None, cx))
+        self.refresh_notice
+            .as_ref()
+            .and_then(|notice| notice.text(self.package.format, cx))
+            .into_iter()
+            .chain(snapshot.warnings.iter().cloned())
+            .map(|note| cart_note(note, NoteTone::Danger, None, cx))
             .collect()
     }
 

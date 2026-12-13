@@ -7,6 +7,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use axlauncher_core::desktop::bootstrap::{content_client, modpack_client};
+use axlauncher_core::desktop::content::{RefreshOutcome, RemoteCoverage};
 use axlauncher_core::desktop::events::DesktopLifecycle;
 use axlauncher_core::desktop::instance_discovery::discover_root;
 use axlauncher_core::desktop::instance_model::InstanceRoot;
@@ -335,4 +336,22 @@ fn a_failed_load_offers_a_retry_and_blocks_the_next_step() {
     let snapshots = fixture.snapshots();
     assert!(enabled(button(&snapshots, "Retry")));
     assert!(!enabled(button(&snapshots, "Next")));
+}
+
+#[test]
+fn incomplete_catalog_coverage_warns_for_the_affected_export_format() {
+    let fixture = Fixture::new();
+    fixture.update(|_, cx| {
+        let notice = |coverage, format| {
+            RefreshNotice::from_outcome(Some(RefreshOutcome::Completed(coverage)))
+                .and_then(|notice| notice.text(format, cx))
+        };
+        let warning = "Catalog sources may be incomplete. Export uses the sources confirmed in the content cache.";
+        let modrinth = ModpackExportFormat::Modrinth;
+        let curseforge = ModpackExportFormat::CurseForge;
+        assert_eq!(notice(RemoteCoverage::Offline, modrinth).as_deref(), Some(warning));
+        assert_eq!(notice(RemoteCoverage::CurseForgeSkipped, modrinth), None);
+        assert_eq!(notice(RemoteCoverage::CurseForgeSkipped, curseforge).as_deref(), Some(warning));
+        assert_eq!(notice(RemoteCoverage::Complete, curseforge), None);
+    });
 }

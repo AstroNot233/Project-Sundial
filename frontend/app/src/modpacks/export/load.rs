@@ -7,14 +7,16 @@ use std::rc::Rc;
 
 use axlauncher_core::desktop::content::{
     ContentInstance, ContentRefreshEvent, ContentRefreshTerminal, ContentStage, RefreshError,
-    RefreshMode, RefreshOutcome, RefreshTicket,
+    RefreshMode, RefreshOutcome, RefreshTicket, RemoteCoverage,
 };
 use axlauncher_core::desktop::events::{EventView, ScopedSubscription};
-use axlauncher_core::desktop::modpacks::{ModpackExportError, ModpackExportSnapshot};
+use axlauncher_core::desktop::modpacks::{
+    ModpackExportError, ModpackExportFormat, ModpackExportSnapshot,
+};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    AnyElement, AsyncApp, Context, NoteTone, ProgressState, WeakEntity, cart_note, quiet_progress,
-    secondary_button, v_flex,
+    AnyElement, App, AsyncApp, Context, NoteTone, ProgressState, WeakEntity, cart_note,
+    quiet_progress, secondary_button, v_flex,
 };
 use tokio::sync::mpsc;
 
@@ -39,27 +41,54 @@ impl Load {
     }
 }
 
+pub(super) enum RefreshNotice {
+    Incomplete,
+    CurseForge,
+    Admission(RefreshError),
+}
+
+impl RefreshNotice {
+    pub(super) fn from_outcome(outcome: Option<RefreshOutcome>) -> Option<Self> {
+        match outcome {
+            Some(RefreshOutcome::Completed(
+                RemoteCoverage::Complete | RemoteCoverage::Modrinth,
+            )) => None,
+            Some(RefreshOutcome::Completed(RemoteCoverage::CurseForgeSkipped)) => {
+                Some(Self::CurseForge)
+            }
+            _ => Some(Self::Incomplete),
+        }
+    }
+
+    pub(super) fn text(&self, format: ModpackExportFormat, cx: &App) -> Option<String> {
+        match self {
+            Self::Admission(error) => Some(error.to_string()),
+            Self::CurseForge if format == ModpackExportFormat::Modrinth => None,
+            _ => Some(tr(cx, "instance-export.refresh-incomplete").to_owned()),
+        }
+    }
+}
+
 type Terminals = mpsc::Receiver<EventView<ContentRefreshTerminal>>;
 
 impl ExportDialog {
     pub(super) fn start_load(&mut self, cx: &mut Context<'_, Self>) {
-        self.refresh_note = None;
+        self.refresh_notice = None;
         let Some(content) = self.instance.content_instance() else {
             self.read_snapshot(cx);
             return;
         };
         let service = &self.services.content;
         let ticket = match service.refresh(&content, RefreshMode::Normal) {
-            Ok(ticket) => Some(ticket),
-            Err(RefreshError::Busy) => service.running(&content),
-            Err(error) => {
-                self.refresh_note = Some(error.to_string());
-                None
-            }
+            Err(RefreshError::Busy) => service.running(&content).ok_or(RefreshError::Busy),
+            result => result,
         };
         match ticket {
-            Some(ticket) => self.watch_refresh(&content, ticket, cx),
-            None => self.read_snapshot(cx),
+            Ok(ticket) => self.watch_refresh(&content, ticket, cx),
+            Err(error) => {
+                self.refresh_notice = Some(RefreshNotice::Admission(error));
+                self.read_snapshot(cx);
+            }
         }
     }
 
@@ -70,7 +99,7 @@ impl ExportDialog {
         cx: &mut Context<'_, Self>,
     ) {
         let events = &self.services.events;
-        let (registration, terminals) = subscribe_event::<ContentRefreshTerminal>(
+        let (registration, mut terminals) = subscribe_event::<ContentRefreshTerminal>(
             events,
             ticket.terminal,
             "instance-export-refresh",
@@ -80,7 +109,11 @@ impl ExportDialog {
             subscribe_latest::<ContentRefreshEvent>(events, scope, "instance-export-samples");
         // The refresh may have settled before the subscription was registered.
         if self.services.content.running(content) != Some(ticket) {
-            self.read_snapshot(cx);
+            let terminal = terminals
+                .try_recv()
+                .ok()
+                .map(|terminal| *terminal.payload());
+            self.refresh_settled(terminal, cx);
             return;
         }
         self.load = Load::Refreshing(None);
@@ -105,11 +138,7 @@ impl ExportDialog {
         terminal: Option<ContentRefreshTerminal>,
         cx: &mut Context<'_, Self>,
     ) {
-        let finished = terminal
-            .is_some_and(|terminal| matches!(terminal.outcome, RefreshOutcome::Completed(_)));
-        if !finished {
-            self.refresh_note = Some(tr(cx, "instance-export.refresh-incomplete").to_owned());
-        }
+        self.refresh_notice = RefreshNotice::from_outcome(terminal.map(|event| event.outcome));
         self.read_snapshot(cx);
     }
 

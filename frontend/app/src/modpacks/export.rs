@@ -30,7 +30,7 @@ mod load;
 mod package;
 mod selection;
 
-use load::Load;
+use load::{Load, RefreshNotice};
 use selection::ExportDraft;
 
 /// Fits the file listing and its sizes beside each other.
@@ -158,8 +158,7 @@ struct ExportDialog {
     services: ExportServices,
     step: Step,
     load: Load,
-    /// Why the content refresh did not finish, when it did not.
-    refresh_note: Option<String>,
+    refresh_notice: Option<RefreshNotice>,
     draft: ExportDraft,
     folder: String,
     search: Entity<InputState>,
@@ -187,7 +186,7 @@ impl ExportDialog {
             services,
             step: Step::Categories,
             load: Load::default(),
-            refresh_note: None,
+            refresh_notice: None,
             draft: ExportDraft::default(),
             folder: String::new(),
             search,

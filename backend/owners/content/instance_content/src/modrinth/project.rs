@@ -1,11 +1,42 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use axlauncher_content_index::{Sha1, UpdateKey};
+use axlauncher_content_index::{ContentIndex, Freshen, Sha1, UpdateKey};
 use axlauncher_domain::content::ProjectRef;
 
-use super::{CatalogError, ModrinthCatalog, UPDATE_BATCH, project_records, updates};
-use crate::ProjectReplacement;
+use super::{
+    CatalogError, ModrinthCatalog, Representatives, ResolveError, UPDATE_BATCH, project_records,
+    updates,
+};
+use crate::{ProjectReplacement, database};
+
+pub(crate) async fn refresh(
+    index: &ContentIndex,
+    catalog: &impl ModrinthCatalog,
+    mut representatives: Representatives,
+    mode: Freshen,
+) -> Result<(), ResolveError> {
+    if representatives.is_empty() {
+        return Ok(());
+    }
+    let stale = database(index.clone(), move |index| {
+        let keys: Vec<_> = representatives.keys().cloned().collect();
+        let stale = index.stale_projects(&keys, mode)?;
+        representatives.retain(|project, _| stale.contains(project));
+        Ok(representatives)
+    })
+    .await?;
+    if stale.is_empty() {
+        return Ok(());
+    }
+    let mut versions = Vec::new();
+    let projects = project_records(catalog, stale, &mut versions).await?;
+    database(index.clone(), move |index| {
+        index.store(&versions, &projects, &[], &[])
+    })
+    .await?;
+    Ok(())
+}
 
 pub(crate) async fn fetch_project(
     catalog: &impl ModrinthCatalog,

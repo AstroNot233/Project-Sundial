@@ -409,7 +409,7 @@
   "instance-export.refresh-resolving": "Matching catalog sources ({done}/{total})…",
   "instance-export.refresh-finishing": "Saving the refreshed content…",
   "instance-export.refresh-hint": "The export refreshes the content list once and reuses its results, so unchanged files are not read again.",
-  "instance-export.refresh-incomplete": "The content refresh did not finish. Sources come from the last completed refresh.",
+  "instance-export.refresh-incomplete": "Catalog sources may be incomplete. Export uses the sources confirmed in the content cache.",
   "instance-export.reading": "Listing the instance files…",
   "instance-export.load-failed": "The instance files could not be listed",
   "instance-export.retry": "Retry",

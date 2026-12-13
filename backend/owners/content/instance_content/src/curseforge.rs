@@ -5,12 +5,12 @@ use axlauncher_domain::content::{Platform, ProjectRef, VersionRef};
 use std::collections::{BTreeMap, BTreeSet};
 
 use axlauncher_content_index::{
-    Channel, ContentIndex, FileRecord, Freshen, IndexError, IndexSession, InstalledMatch, Lookup,
-    ProjectRecord, Sha1, Target, UpdateKey, UpdateRecord, VersionRecord,
+    Channel, ContentIndex, FileRecord, Freshen, IndexError, InstalledMatch, Lookup, Sha1, Target,
+    VersionRecord,
 };
 use tokio_util::sync::CancellationToken;
 
-use axlauncher_spi::curseforge::{CatalogError, File, FileHash, FileReleaseType, Mod};
+use axlauncher_spi::curseforge::{CatalogError, File, FileHash, FileReleaseType};
 
 use super::{RemoteCoverage, database, file_reads::LocalHash, ports::CurseForgeCatalog};
 
@@ -18,7 +18,6 @@ const PLATFORM: Platform = Platform::CurseForge;
 
 mod project;
 pub(crate) use project::fetch_project;
-use project::target_file_ids;
 
 pub(super) struct Fallback<'a, C> {
     catalog: Option<&'a C>,
@@ -56,16 +55,32 @@ impl<'a, C: CurseForgeCatalog> Fallback<'a, C> {
             return Ok(());
         }
         match resolve(index, catalog, &locals, target, freshen, stop).await {
-            Ok(()) => self.coverage = RemoteCoverage::Complete,
-            Err(Error::Remote(CatalogError::RateLimited {
-                retry_after_seconds,
-            })) => self.skip(RemoteCoverage::RateLimited {
-                retry_after_seconds,
-            }),
-            Err(Error::Remote(_)) => self.skip(RemoteCoverage::CurseForgeSkipped),
+            Ok(()) if self.coverage == RemoteCoverage::Modrinth => {
+                self.coverage = RemoteCoverage::Complete;
+            }
+            Ok(()) => {}
+            Err(Error::Remote(error)) => self.record_failure(error, locals.len()),
             Err(Error::Index(error)) => return Err(error),
         }
         Ok(())
+    }
+
+    fn record_failure(&mut self, error: CatalogError, batch_size: usize) {
+        tracing::warn!(%error, batch_size, "CurseForge content refresh batch was incomplete");
+        match error {
+            CatalogError::RateLimited {
+                retry_after_seconds,
+            } => self.skip(RemoteCoverage::RateLimited {
+                retry_after_seconds,
+            }),
+            CatalogError::MissingApiKey
+            | CatalogError::InvalidApiKey
+            | CatalogError::AccessDenied { .. }
+            | CatalogError::FingerprintIndexUnavailable => {
+                self.skip(RemoteCoverage::CurseForgeSkipped);
+            }
+            _ => self.coverage = RemoteCoverage::CurseForgeSkipped,
+        }
     }
 
     fn skip(&mut self, coverage: RemoteCoverage) {
@@ -85,9 +100,7 @@ enum Error {
 #[derive(Default)]
 struct Batch {
     versions: Vec<VersionRecord>,
-    projects: Vec<ProjectRecord>,
     lookups: Vec<Lookup>,
-    updates: Vec<UpdateRecord>,
     installed: BTreeMap<u32, BTreeSet<Channel>>,
 }
 
@@ -130,17 +143,18 @@ async fn resolve(
     batch.add_cached(cached, locals)?;
     let inputs = fingerprint_inputs(index, locals, &needed, &fingerprints, stop).await?;
     batch.identify(catalog, inputs, &display_only).await?;
-    let requested = batch.requests(index, target, mode).await?;
-    if !requested.is_empty() {
-        let projects = catalog
-            .projects(&requested.keys().copied().collect::<Vec<_>>())
-            .await?;
-        batch.add_projects(catalog, requested, projects).await?;
+    let Batch {
+        versions,
+        lookups,
+        installed,
+    } = batch;
+    if !lookups.is_empty() {
+        database(index.clone(), move |session| {
+            session.store(&versions, &[], &lookups, &[])
+        })
+        .await?;
     }
-    if batch.has_changes() {
-        database(index.clone(), move |session| batch.store(&session)).await?;
-    }
-    Ok(())
+    project::refresh(index, catalog, installed, target, mode).await
 }
 
 async fn fingerprint_inputs<'a>(
@@ -170,35 +184,6 @@ async fn fingerprint_inputs<'a>(
 }
 
 impl Batch {
-    fn into_replacement(mut self) -> Option<super::ProjectReplacement> {
-        Some((self.projects.pop()?, self.versions, self.updates))
-    }
-
-    async fn requests(
-        &mut self,
-        index: &ContentIndex,
-        target: Option<&Target>,
-        mode: Freshen,
-    ) -> Result<BTreeMap<u32, Vec<Target>>, IndexError> {
-        let installed = std::mem::take(&mut self.installed);
-        let target = target.cloned();
-        database(index.clone(), move |session| {
-            project_requests(&session, installed, target.as_ref(), mode)
-        })
-        .await
-    }
-
-    fn has_changes(&self) -> bool {
-        !self.versions.is_empty()
-            || !self.projects.is_empty()
-            || !self.lookups.is_empty()
-            || !self.updates.is_empty()
-    }
-
-    fn store(&self, index: &IndexSession<'_>) -> Result<(), IndexError> {
-        index.store(&self.versions, &self.projects, &self.lookups, &self.updates)
-    }
-
     fn add_cached(
         &mut self,
         cached: Vec<Option<InstalledMatch>>,
@@ -277,125 +262,6 @@ impl Batch {
         }
         Ok(())
     }
-
-    async fn add_projects(
-        &mut self,
-        catalog: &impl CurseForgeCatalog,
-        requested: BTreeMap<u32, Vec<Target>>,
-        projects: Vec<Mod>,
-    ) -> Result<(), Error> {
-        let mut projects: BTreeMap<_, _> = projects
-            .into_iter()
-            .map(|project| (project.id, project))
-            .collect();
-        let mut all_ids = BTreeSet::new();
-        let mut checks = Vec::new();
-        for (id, targets) in requested {
-            let project = projects.remove(&id).ok_or(CatalogError::InvalidResponse)?;
-            let candidates = target_file_ids(&project, targets);
-            all_ids.extend(candidates.iter().flat_map(|(_, ids)| ids.iter().copied()));
-            checks.push((project, candidates));
-        }
-        let files = if all_ids.is_empty() {
-            BTreeMap::new()
-        } else {
-            let ids: Vec<_> = all_ids.into_iter().collect();
-            catalog
-                .files(&ids)
-                .await?
-                .into_iter()
-                .map(|file| (file.id, file))
-                .collect()
-        };
-        for (project, candidates) in checks {
-            self.add_project(project, candidates, &files)?;
-        }
-        Ok(())
-    }
-
-    fn add_project(
-        &mut self,
-        project: Mod,
-        candidates: Vec<(Target, Vec<u32>)>,
-        files: &BTreeMap<u32, File>,
-    ) -> Result<(), Error> {
-        let reference = ProjectRef::new(PLATFORM, project.id);
-        for (target, ids) in candidates {
-            let candidate = newest(
-                ids.iter()
-                    .filter_map(|id| files.get(id))
-                    .filter(|file| file.is_available && file.mod_id == project.id),
-            )?;
-            self.updates.push(UpdateRecord {
-                key: UpdateKey {
-                    project: reference.clone(),
-                    target,
-                    installed_sha1: None,
-                },
-                latest: candidate.as_ref().map(|version| version.reference.clone()),
-            });
-            self.versions.extend(candidate);
-        }
-        let latest = newest(
-            project
-                .latest_files
-                .iter()
-                .filter(|file| file.mod_id == project.id),
-        )?;
-        self.projects.push(ProjectRecord {
-            reference,
-            slug: project.slug,
-            name: project.name,
-            authors: project
-                .authors
-                .into_iter()
-                .map(|author| author.name)
-                .collect(),
-            icon_url: project
-                .logo
-                .and_then(|logo| logo.thumbnail_url.or(Some(logo.url))),
-            latest: latest.as_ref().map(|version| version.reference.clone()),
-        });
-        self.versions.extend(latest);
-        Ok(())
-    }
-}
-
-fn project_requests(
-    index: &IndexSession<'_>,
-    installed: BTreeMap<u32, BTreeSet<Channel>>,
-    target: Option<&Target>,
-    mode: Freshen,
-) -> Result<BTreeMap<u32, Vec<Target>>, IndexError> {
-    let projects: BTreeMap<_, _> = installed
-        .into_iter()
-        .map(|(id, channels)| (ProjectRef::new(PLATFORM, id), (id, channels)))
-        .collect();
-    let keys = projects.keys().cloned().collect::<Vec<_>>();
-    let stale = index.stale_projects(&keys, mode)?;
-    let mut requested: BTreeMap<_, _> = stale
-        .into_iter()
-        .map(|project| (projects[&project].0, Vec::new()))
-        .collect();
-    if let Some(target) = target {
-        let pairs: Vec<_> = projects
-            .iter()
-            .flat_map(|(project, (_, channels))| {
-                channels.iter().map(move |&channel| UpdateKey {
-                    project: project.clone(),
-                    target: target.for_installed(channel),
-                    installed_sha1: None,
-                })
-            })
-            .collect();
-        for key in index.stale_updates(&pairs, mode)? {
-            requested
-                .entry(projects[&key.project].0)
-                .or_default()
-                .push(key.target);
-        }
-    }
-    Ok(requested)
 }
 
 fn project_id(project: &ProjectRef) -> Result<u32, CatalogError> {

@@ -29,7 +29,7 @@ fn a_version_record_keeps_every_hashed_file() {
         [FileRecord {
             sha1,
             sha512: Some("ab".repeat(64)),
-            url: Some("https://example.invalid/test.jar".into()),
+            url: Some(FILE_URL.into()),
         }]
     );
 }
