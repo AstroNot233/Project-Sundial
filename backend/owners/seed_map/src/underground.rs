@@ -4,7 +4,7 @@
 //! Full-height chunk volumes with ore candidates for the underground X-ray view.
 
 use super::{
-    DataRoot, Dimension, InvalidSlice, Renderer, World,
+    DataDir, Dimension, InvalidSlice, Renderer, World,
     ores::{OreKind, supports_ores},
 };
 use serde::Deserialize;
@@ -163,7 +163,7 @@ impl Renderer {
     /// The chunk at block `[x, z]` (a multiple of 16) with ore candidates from it and its neighbours.
     pub async fn underground_chunk(
         &self,
-        root: &DataRoot,
+        root: &DataDir,
         world: World,
         [x, z]: [i32; 2],
     ) -> Result<Volume, InvalidSlice> {
@@ -178,7 +178,7 @@ impl Renderer {
         command["height"] = height.into();
         let reply = self
             .0
-            .call(&root.0, command)
+            .call(root, command)
             .await
             .map_err(InvalidSlice::Engine)?;
         let native: Native = serde_json::from_value(reply)
@@ -215,7 +215,7 @@ impl Renderer {
 
     async fn place_ores(
         &self,
-        root: &DataRoot,
+        root: &DataDir,
         world: World,
         [cx, cz]: [i32; 2],
         volume: &mut Volume,
@@ -235,7 +235,7 @@ impl Renderer {
                 .into();
             let reply = self
                 .0
-                .call(&root.0, command)
+                .call(root, command)
                 .await
                 .map_err(InvalidSlice::Engine)?;
             let native: NativeOres = serde_json::from_value(reply)

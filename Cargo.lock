@@ -717,12 +717,11 @@ dependencies = [
  "axlauncher_network_spi",
  "axlauncher_observability",
  "axlauncher_scheduler_backend",
+ "axlauncher_seed_map",
  "axlauncher_spi",
  "axlauncher_state",
  "axlauncher_storage",
  "axlauncher_worker",
- "fastnbt",
- "flate2",
  "futures",
  "jiff",
  "serde",
@@ -1181,6 +1180,19 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "axlauncher_seed_map"
+version = "0.1.0"
+dependencies = [
+ "axlauncher_storage",
+ "axlauncher_worker",
+ "fastnbt",
+ "flate2",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

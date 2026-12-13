@@ -4,7 +4,7 @@
 //! Predicted container loot: engine loot seeds, or estimated seeds for ancient city chests.
 
 use super::{Container, details_query};
-use crate::desktop::seed_map::{DataRoot, Feature, Marker, Renderer, World, assets};
+use crate::{DataDir, Feature, Marker, Renderer, World, assets};
 use flate2::read::GzDecoder;
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, io::Read};
@@ -106,7 +106,7 @@ impl Renderer {
     /// Generates one container's loot; fixed template contents need no engine call.
     pub async fn loot(
         &self,
-        root: &DataRoot,
+        root: &DataDir,
         world: World,
         marker: Marker,
         container: &Container,
@@ -119,7 +119,7 @@ impl Renderer {
         } else {
             let mut query = details_query(world, marker);
             query["container"] = container.id.into();
-            self.0.details(&root.0, query).await?
+            self.0.details(root, query).await?
         };
         let mut loot: Loot = serde_json::from_value(reply).map_err(|error| error.to_string())?;
         loot.items = merge(loot.items);
@@ -128,7 +128,7 @@ impl Renderer {
 
     async fn city_loot(
         &self,
-        root: &DataRoot,
+        root: &DataDir,
         world: World,
         container: &Container,
     ) -> Result<serde_json::Value, String> {
@@ -140,6 +140,6 @@ impl Renderer {
         let mut command = world.command("loot");
         command["table"] = city_table(world.version, table)?.into();
         command["loot_seed"] = city_loot_seed(world.seed as u64, at).to_string().into();
-        self.0.call(&root.0, command).await
+        self.0.call(root, command).await
     }
 }

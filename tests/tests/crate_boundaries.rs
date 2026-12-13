@@ -130,6 +130,7 @@ fn core_edge(owner: &str, dependency: &str, target_dir: &Path) -> bool {
             matches!(dependency, "axlauncher_spi" | "axlauncher_storage_layout")
         }
         "axlauncher_core" => core_system(target_dir),
+        "axlauncher_seed_map" => matches!(dependency, "axlauncher_storage" | "axlauncher_worker"),
         "axlauncher_content_render" => dependency == "axlauncher_ui",
         "axlauncher_frontend" => matches!(
             dependency,

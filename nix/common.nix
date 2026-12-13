@@ -11,7 +11,7 @@ let
     fileset = lib.fileset.unions [
       ../Cargo.lock
       ../vendor/cubiomes
-      ../backend/core/src/desktop/seed_map/assets
+      ../backend/owners/seed_map/src/assets
       ../frontend/app/src/panel/lab/icons
       ../backend/workers/host/seed-map
       ../.cargo/config.toml

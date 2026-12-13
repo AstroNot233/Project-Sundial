@@ -3,7 +3,7 @@
 
 //! Cubiomes piece bounds and versioned structure template placement.
 
-use super::{DataRoot, Feature, Marker, Renderer, World, assets};
+use super::{DataDir, Feature, Marker, Renderer, World, assets};
 use flate2::read::GzDecoder;
 use native::{Native, Pack, Piece, Position, Template};
 use std::{collections::HashMap, io::Read};
@@ -44,7 +44,7 @@ pub struct Block {
 impl Renderer {
     pub async fn structure(
         &self,
-        root: &DataRoot,
+        root: &DataDir,
         world: World,
         marker: Marker,
     ) -> Result<Layout, String> {
@@ -56,7 +56,7 @@ impl Renderer {
     /// Structure facts without placing template blocks, for scans over many structures.
     pub async fn insight(
         &self,
-        root: &DataRoot,
+        root: &DataDir,
         world: World,
         marker: Marker,
     ) -> Result<Insight, String> {
@@ -69,12 +69,7 @@ impl Renderer {
         Ok(Insight::new(&native, marker.kind, &pack))
     }
 
-    async fn native(
-        &self,
-        root: &DataRoot,
-        world: World,
-        marker: Marker,
-    ) -> Result<Native, String> {
+    async fn native(&self, root: &DataDir, world: World, marker: Marker) -> Result<Native, String> {
         let mut query = details_query(world, marker);
         if marker.kind == Feature::AncientCity {
             let compressed = assets::city(world.version).ok_or("Missing ancient city template")?;
@@ -84,7 +79,7 @@ impl Renderer {
                 .map_err(|e| e.to_string())?;
             query["layout"] = layout.into();
         }
-        let json = self.0.details(&root.0, query).await?;
+        let json = self.0.details(root, query).await?;
         serde_json::from_value(json).map_err(|e| e.to_string())
     }
 }

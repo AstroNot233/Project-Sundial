@@ -3,7 +3,7 @@
 
 //! Structure starts inside a block rectangle, found through marker-only map queries.
 
-use super::{DataRoot, Feature, InvalidSlice, Layers, Marker, Region, Renderer, TILE_SIZE, World};
+use super::{DataDir, Feature, InvalidSlice, Layers, Marker, Region, Renderer, TILE_SIZE, World};
 
 /// Every structure with loot stays readable at this scale, so one pass finds them all.
 const DISCOVERY_SCALE: i32 = 4;
@@ -36,7 +36,7 @@ impl Renderer {
     /// Starts of `kinds` in one discovery region that fall inside `rect`.
     pub async fn structures_in(
         &self,
-        root: &DataRoot,
+        root: &DataDir,
         world: World,
         region: Region,
         rect: Rect,

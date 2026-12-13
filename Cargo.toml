@@ -30,6 +30,7 @@ members = [
   "backend/owners/modpack",
   "backend/owners/network",
   "backend/owners/observability",
+  "backend/owners/seed_map",
   "backend/owners/state",
   "backend/owners/storage",
   "backend/owners/storage/layout",
@@ -174,6 +175,7 @@ axlauncher_network_spi = { path = "backend/contracts/network_spi" }
 axlauncher_observability = { path = "backend/owners/observability" }
 axlauncher_scheduler = { path = "shared/scheduler" }
 axlauncher_scheduler_backend = { path = "shared/scheduler-backend" }
+axlauncher_seed_map = { path = "backend/owners/seed_map" }
 axlauncher_spi = { path = "backend/contracts/spi" }
 axlauncher_state = { path = "backend/owners/state" }
 axlauncher_storage = { path = "backend/owners/storage" }

@@ -116,6 +116,8 @@ path = [
   "backend/contracts/network_spi/src/lib.rs",
   "backend/contracts/spi/src/credentials.rs",
   "host/entry/**",
+  "backend/owners/seed_map/Cargo.toml",
+  "backend/core/src/desktop/seed_map.rs",
   "scripts/desktop.ts",
   "scripts/tech-debt-client.ts",
   "tests/backend/workers/**",
@@ -238,6 +240,6 @@ SPDX-FileCopyrightText = ["Mojang Studios / Microsoft", "MinecraftSearch and res
 SPDX-License-Identifier = "LicenseRef-Third-Party-Assets"
 
 [[annotations]]
-path = "backend/core/src/desktop/seed_map/assets/**"
+path = "backend/owners/seed_map/src/assets/**"
 SPDX-FileCopyrightText = "Mojang Studios / Microsoft"
 SPDX-License-Identifier = "LicenseRef-Minecraft-Resources"

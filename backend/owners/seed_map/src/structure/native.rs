@@ -13,7 +13,7 @@ const fn yes() -> bool {
 }
 
 #[derive(Deserialize)]
-pub(in crate::desktop::seed_map) struct Native {
+pub(crate) struct Native {
     #[serde(default = "yes")]
     pub supported: bool,
     pub pieces: Vec<Piece>,
@@ -42,7 +42,7 @@ pub struct Capabilities {
 }
 
 #[derive(Deserialize)]
-pub(in crate::desktop::seed_map) struct Chest {
+pub(crate) struct Chest {
     #[serde(default)]
     pub id: u32,
     #[serde(default)]
@@ -87,7 +87,7 @@ impl Coord {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(in crate::desktop::seed_map) struct Piece {
+pub(crate) struct Piece {
     #[serde(default)]
     pub id: usize,
     pub name: String,
@@ -104,14 +104,14 @@ pub(in crate::desktop::seed_map) struct Piece {
 }
 
 #[derive(Deserialize, Default)]
-pub(in crate::desktop::seed_map) struct Pack {
+pub(crate) struct Pack {
     pub templates: HashMap<String, Template>,
     #[serde(rename = "textureColors")]
     pub colors: HashMap<String, [f32; 3]>,
 }
 
 #[derive(Deserialize)]
-pub(in crate::desktop::seed_map) struct Template {
+pub(crate) struct Template {
     pub size: Position,
     pub palette: Vec<State>,
     pub blocks: Vec<[i32; 4]>,
@@ -122,14 +122,14 @@ pub(in crate::desktop::seed_map) struct Template {
 }
 
 #[derive(Deserialize)]
-pub(in crate::desktop::seed_map) struct State {
+pub(crate) struct State {
     pub name: String,
 }
 
 /// A chest inside a template, with a loot table or fixed contents.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(in crate::desktop::seed_map) struct TemplateChest {
+pub(crate) struct TemplateChest {
     pub position: Position,
     #[serde(default)]
     pub loot_table: Option<String>,

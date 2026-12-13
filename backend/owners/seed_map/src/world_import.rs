@@ -153,5 +153,5 @@ pub fn read_world(folder: &Path) -> io::Result<ImportedWorld> {
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/backend/core/src/desktop/seed_map/world_import.rs"]
+#[path = "../../../../tests/backend/owners/seed_map/src/world_import.rs"]
 mod tests;

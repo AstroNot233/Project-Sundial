@@ -4,7 +4,7 @@
 //! What the details panel shows besides geometry: variant, pieces, containers and limits.
 
 use super::native::{Capabilities, Chest, FixedItem, Native, Pack, Piece, Position, Variant};
-use crate::desktop::seed_map::Feature;
+use crate::Feature;
 use serde::Serialize;
 
 /// Ancient cities are capped like the original, which refused larger container lists.

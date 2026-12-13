@@ -3,7 +3,7 @@
 
 //! What the engine supports for one Java release, as the original version profiles.
 
-use super::{DataRoot, Dimension, InvalidSlice, Renderer, World};
+use super::{DataDir, Dimension, InvalidSlice, Renderer, World};
 use serde::Deserialize;
 
 /// Engine capabilities of one release, indexed Overworld, Nether, End.
@@ -31,13 +31,13 @@ impl VersionProfile {
 impl Renderer {
     pub async fn profile(
         &self,
-        root: &DataRoot,
+        root: &DataDir,
         version: &str,
     ) -> Result<VersionProfile, InvalidSlice> {
         let world = World::new("0", version, Dimension::Overworld, 64)?;
         let reply = self
             .0
-            .call(&root.0, world.command("profile"))
+            .call(root, world.command("profile"))
             .await
             .map_err(InvalidSlice::Engine)?;
         serde_json::from_value(reply).map_err(|error| InvalidSlice::Engine(error.to_string()))

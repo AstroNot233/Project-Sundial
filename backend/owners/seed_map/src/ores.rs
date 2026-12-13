@@ -3,7 +3,7 @@
 
 //! Versioned ore candidates computed by the bundled xpple/cubiomes engine.
 
-use super::{DataRoot, Dimension, InvalidSlice, Renderer, World};
+use super::{DataDir, Dimension, InvalidSlice, Renderer, World};
 use serde::Deserialize;
 
 /// Ore groups in the engine's table order; the discriminant is the engine kind.
@@ -114,7 +114,7 @@ const CHUNK_LIMIT: i32 = 1_875_000;
 impl Renderer {
     pub async fn ores(
         &self,
-        root: &DataRoot,
+        root: &DataDir,
         world: World,
         [cx, cz]: [i32; 2],
         kinds: &[OreKind],
@@ -135,7 +135,7 @@ impl Renderer {
             .into();
         let reply = self
             .0
-            .call(&root.0, command)
+            .call(root, command)
             .await
             .map_err(InvalidSlice::Engine)?;
         let native: Native = serde_json::from_value(reply)
