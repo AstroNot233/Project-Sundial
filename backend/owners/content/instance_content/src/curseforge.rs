@@ -5,7 +5,7 @@ use axlauncher_domain::content::{Platform, ProjectRef, VersionRef};
 use std::collections::{BTreeMap, BTreeSet};
 
 use axlauncher_content_index::{
-    Channel, ContentIndex, Freshen, IndexError, IndexSession, InstalledMatch, Lookup,
+    Channel, ContentIndex, FileRecord, Freshen, IndexError, IndexSession, InstalledMatch, Lookup,
     ProjectRecord, Sha1, Target, UpdateKey, UpdateRecord, VersionRecord,
 };
 use tokio_util::sync::CancellationToken;
@@ -456,6 +456,15 @@ pub(crate) fn version(file: &File) -> Result<VersionRecord, CatalogError> {
             .dependencies
             .iter()
             .filter_map(crate::dependencies::curseforge)
+            .collect(),
+        files: sha1(file)
+            .and_then(|hash| hash.parse().ok())
+            .map(|sha1| FileRecord {
+                sha1,
+                sha512: None,
+                url: file.download_url.clone(),
+            })
+            .into_iter()
             .collect(),
     })
 }

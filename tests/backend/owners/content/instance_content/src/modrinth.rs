@@ -387,6 +387,8 @@ async fn run_hashes(
     resolve(index.clone(), receive, context).await
 }
 
+#[path = "modrinth/files.rs"]
+mod files;
 #[path = "modrinth/lookups.rs"]
 mod lookups;
 #[path = "modrinth/project_cache.rs"]

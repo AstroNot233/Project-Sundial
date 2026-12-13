@@ -113,7 +113,11 @@ impl LocalSources {
             locked
                 .clone()
                 .filter(|(project, _)| project.platform() == Some(platform))
-                .map(|(project, version)| CatalogMatch { project, version })
+                .map(|(project, version)| CatalogMatch {
+                    project,
+                    version,
+                    file: None,
+                })
         };
         let modrinth = matched.modrinth.or_else(|| from_lock(Platform::Modrinth));
         let curseforge = matched

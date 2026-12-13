@@ -150,6 +150,7 @@ impl Fixture {
             loaders: vec!["fabric".into()],
             game_versions: vec!["1.21.1".into()],
             dependencies: Vec::new(),
+            files: Vec::new(),
         };
         let lookup = Lookup {
             sha1,

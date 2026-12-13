@@ -5,8 +5,8 @@ use axlauncher_domain::content::{Platform, ProjectRef, VersionRef};
 use std::collections::{BTreeMap, BTreeSet};
 
 use axlauncher_content_index::{
-    Channel, ContentIndex, Freshen, IndexError, IndexSession, Lookup, ProjectRecord, Sha1,
-    VersionRecord,
+    Channel, ContentIndex, FileRecord, Freshen, IndexError, IndexSession, Lookup, ProjectRecord,
+    Sha1, VersionRecord,
 };
 use axlauncher_spi::modrinth::{
     CatalogError, Member, Project, ProjectKey, TeamId, UpdateFilters, Version, VersionType,
@@ -299,6 +299,15 @@ pub(crate) fn version(version: Version) -> Result<VersionRecord, CatalogError> {
             .iter()
             .filter_map(crate::dependencies::modrinth)
             .collect(),
+        files: version.files.iter().filter_map(file_record).collect(),
+    })
+}
+
+fn file_record(file: &axlauncher_spi::modrinth::VersionFile) -> Option<FileRecord> {
+    Some(FileRecord {
+        sha1: file.hashes.sha1.as_deref()?.parse().ok()?,
+        sha512: file.hashes.sha512.as_deref().map(str::to_ascii_lowercase),
+        url: Some(file.url.clone()),
     })
 }
 

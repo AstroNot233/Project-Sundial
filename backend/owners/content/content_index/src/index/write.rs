@@ -167,6 +167,23 @@ fn store_version(
             dependency.kind as u8,
         ])?;
     }
+    store_files(connection, version)
+}
+
+fn store_files(connection: &Connection, version: &VersionRecord) -> Result<(), IndexError> {
+    connection
+        .prepare_cached("DELETE FROM version_file WHERE version_ref = ?1")?
+        .execute([version.reference.as_str()])?;
+    let mut insert =
+        connection.prepare_cached("INSERT OR REPLACE INTO version_file VALUES (?1, ?2, ?3, ?4)")?;
+    for file in &version.files {
+        insert.execute(params![
+            version.reference.as_str(),
+            file.sha1.as_str(),
+            file.sha512,
+            file.url,
+        ])?;
+    }
     Ok(())
 }
 
