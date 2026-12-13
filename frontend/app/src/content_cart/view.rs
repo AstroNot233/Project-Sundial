@@ -79,7 +79,7 @@ impl Review {
     fn sections(&self, plan: &ContentPlan, cx: &mut Context<'_, Self>) -> impl IntoElement + use<> {
         let total = interpolate(
             tr(cx, "content-cart.total"),
-            &[("size", &download_size(plan.total_bytes()))],
+            &[("size", &crate::byte_size::byte_size(plan.total_bytes()))],
         );
         let rows = v_flex()
             .gap_3()
@@ -286,13 +286,3 @@ fn item_row(id: impl Into<ElementId>, name: &str, detail: &str, cx: &App) -> Any
 #[cfg(test)]
 #[path = "../../../../tests/frontend/app/src/content_cart/view.rs"]
 mod tests;
-
-fn download_size(bytes: u64) -> String {
-    if bytes < 1024 {
-        return format!("{bytes} B");
-    }
-    if bytes < 1024 * 1024 {
-        return format!("{:.1} KiB", bytes as f64 / 1024.0);
-    }
-    format!("{:.1} MiB", bytes as f64 / (1024.0 * 1024.0))
-}
