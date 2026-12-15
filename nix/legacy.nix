@@ -33,7 +33,7 @@ let
   remap = lib.concatStringsSep " " [
     "--remap-path-prefix=${toolchain}=/build/toolchain"
     "--remap-path-prefix=${vendorDir}=/build/vendor"
-    "--remap-path-prefix=${pkgsOld.stdenv.cc}=/build/cc"
+    "--remap-path-prefix=${stdenvOld.cc}=/build/cc"
     "--remap-path-prefix=${pkgsOld.glibc}=/build/glibc"
     "--remap-path-prefix=${pkgsOld.fontconfig}=/build/fontconfig"
     "--remap-path-prefix=${pkgsOld.freetype}=/build/freetype"
@@ -44,6 +44,10 @@ let
 
   cargoLinkerVariable = "CARGO_TARGET_${target.cargoTarget}_LINKER";
 
+  # nixos-22.11 defaults to gcc 9 on aarch64 and gcc 11 on x86_64. The Cubiomes
+  # C sources rely on C23 unnamed parameters, which gcc 9 rejects.
+  stdenvOld = pkgsOld.gcc11Stdenv;
+
   shared = {
     strictDeps = true;
     dontConfigure = true;
@@ -51,11 +55,11 @@ let
     dontFixup = true;
 
     # The old compiler decides which glibc symbols the link records.
-    CC = "${pkgsOld.stdenv.cc}/bin/cc";
-    CXX = "${pkgsOld.stdenv.cc}/bin/c++";
-    CMAKE_C_COMPILER = "${pkgsOld.stdenv.cc}/bin/cc";
-    CMAKE_CXX_COMPILER = "${pkgsOld.stdenv.cc}/bin/c++";
-    "${cargoLinkerVariable}" = "${pkgsOld.stdenv.cc}/bin/cc";
+    CC = "${stdenvOld.cc}/bin/cc";
+    CXX = "${stdenvOld.cc}/bin/c++";
+    CMAKE_C_COMPILER = "${stdenvOld.cc}/bin/cc";
+    CMAKE_CXX_COMPILER = "${stdenvOld.cc}/bin/c++";
+    "${cargoLinkerVariable}" = "${stdenvOld.cc}/bin/cc";
 
     nativeBuildInputs = [
       pkgsOld.cmake
@@ -78,7 +82,7 @@ let
     # The rust toolchain propagates its own gcc into PATH, so `cc` would
     # otherwise be the compiler of the current nixpkgs and record symbols from
     # its glibc. Put the 22.11 toolchain first for every build script.
-    export PATH="${pkgsOld.stdenv.cc}/bin:${pkgsOld.binutils}/bin:$PATH"
+    export PATH="${stdenvOld.cc}/bin:${pkgsOld.binutils}/bin:$PATH"
 
     export RUSTFLAGS="--remap-path-prefix=$PWD=/build/src --remap-path-prefix=$NIX_BUILD_TOP=/build ${remap}"
 
@@ -87,7 +91,7 @@ let
     cat ${vendorDir}/config.toml >> "$CARGO_HOME/config.toml"
   '';
 
-  deps = pkgsOld.stdenv.mkDerivation (
+  deps = stdenvOld.mkDerivation (
     shared
     // {
       pname = "axlauncher-legacy-deps";
@@ -112,7 +116,7 @@ in
 {
   inherit deps;
 
-  binary = pkgsOld.stdenv.mkDerivation (
+  binary = stdenvOld.mkDerivation (
     shared
     // {
       pname = "axlauncher-legacy";
